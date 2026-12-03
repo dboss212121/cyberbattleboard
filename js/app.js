@@ -29,18 +29,21 @@ class CyberBattleApp {
     this.uiState = {
       selectedCardUid: null,
       rotation: 0,
-      openMarketTab: null, // 'trading' | 'shields' | 'upgrades' | null
+      openMarketTab: null, // 'trading' | 'shields' | 'upgrades' | 'intel' | null
       mode: 'idle', // 'idle' | 'trade' | 'buy_shield'
       pendingMarketOffer: null,
       requiredSacrifice: 0,
       sacrificeUids: [],
       hoveredTile: null,
+      lockedTile: null, // Touch/mobile precision target lock
       busy: false,
     };
 
     this.renderer = new TacticalBoardRenderer(document.getElementById('tactical-canvas'), {
       onHoverTile: (tile) => this._handleHoverTile(tile),
       onClickTile: (r, c) => this._handleClickTile(r, c),
+      onTouchAim: (tile, opts) => this._handleTouchAim(tile, opts),
+      onZoomChange: (zoom) => this.hud.updateZoomReadout(zoom),
     });
 
     this._bindGlobalControls();
@@ -72,6 +75,10 @@ class CyberBattleApp {
         : this.game.activePlayerId;
     }
     return this.game.humanSide;
+  }
+
+  _isMobileViewport() {
+    return window.innerWidth <= 820 || window.matchMedia('(pointer: coarse)').matches;
   }
 
   _bindGlobalControls() {
@@ -121,6 +128,7 @@ class CyberBattleApp {
     // Top HUD icon buttons
     document.getElementById('btn-reset-zoom').addEventListener('click', () => {
       this.renderer.resetView();
+      this.hud.updateZoomReadout(1, 'all');
       sound.playCardSelect();
     });
     document.getElementById('btn-rules').addEventListener('click', () => {
@@ -138,15 +146,68 @@ class CyberBattleApp {
       this.hud.el.lobbyModal.classList.toggle('hidden');
     });
 
-    // Market tabs
+    // Market & Mobile Intel tabs
     document.getElementById('tab-trading').addEventListener('click', () => this._toggleMarketTab('trading'));
     document.getElementById('tab-shields').addEventListener('click', () => this._toggleMarketTab('shields'));
     document.getElementById('tab-upgrades').addEventListener('click', () => this._toggleMarketTab('upgrades'));
+    const tabIntel = document.getElementById('tab-intel');
+    if (tabIntel) {
+      tabIntel.addEventListener('click', () => this._toggleMarketTab('intel'));
+    }
     document.getElementById('btn-close-market').addEventListener('click', () => {
       this.uiState.openMarketTab = null;
       this._clearSelection();
       this._syncUI();
     });
+
+    // Mobile Camera Sector Jump & Zoom Bar
+    document.querySelectorAll('.cam-btn[data-zone]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const zone = btn.dataset.zone;
+        this.renderer.focusZone(zone);
+        this.hud.updateZoomReadout(this.renderer.targetZoom, zone);
+        sound.playCardSelect();
+      });
+    });
+    const zoomInBtn = document.getElementById('cam-zoom-in');
+    const zoomOutBtn = document.getElementById('cam-zoom-out');
+    if (zoomInBtn) {
+      zoomInBtn.addEventListener('click', () => {
+        this.renderer.stepZoom(1.38);
+        sound.playCardSelect();
+      });
+    }
+    if (zoomOutBtn) {
+      zoomOutBtn.addEventListener('click', () => {
+        this.renderer.stepZoom(0.72);
+        sound.playCardSelect();
+      });
+    }
+
+    // Precision Touch Aim D-Pad & Deploy Controls
+    document.querySelectorAll('[data-nudge]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const [dvr, dc] = btn.dataset.nudge.split(',').map(Number);
+        this._nudgeLockedTile(dvr, dc);
+      });
+    });
+    const aimRotBtn = document.getElementById('btn-aim-rotate');
+    const aimDeployBtn = document.getElementById('btn-aim-deploy');
+    const aimCancelBtn = document.getElementById('btn-aim-cancel');
+    if (aimRotBtn) aimRotBtn.addEventListener('click', () => this._rotatePattern());
+    if (aimDeployBtn) {
+      aimDeployBtn.addEventListener('click', () => {
+        if (this.uiState.lockedTile) {
+          this._deployCardAt(this.uiState.lockedTile.r, this.uiState.lockedTile.c);
+        }
+      });
+    }
+    if (aimCancelBtn) {
+      aimCancelBtn.addEventListener('click', () => {
+        this._clearSelection();
+        this._syncUI();
+      });
+    }
 
     // Contextual action bar buttons
     document.getElementById('btn-rotate').addEventListener('click', () => this._rotatePattern());
@@ -202,6 +263,12 @@ class CyberBattleApp {
     const flipVert =
       this.lobbyConfig.mode === 'ai' && this.lobbyConfig.humanSide === PLAYER.P1;
     this.renderer.setGame(this.game, { flipVertical: flipVert });
+    this.hud.updateZoomReadout(1, 'all');
+
+    // Auto-collapse Comms on small mobile screens so the 50x50 board owns the viewport
+    if (window.innerWidth <= 820) {
+      this.hud.setCommsCollapsed(true);
+    }
 
     this.hud.el.lobbyModal.classList.add('hidden');
     this.hud.el.victoryModal.classList.add('hidden');
@@ -224,6 +291,9 @@ class CyberBattleApp {
     this.uiState.pendingMarketOffer = null;
     this.uiState.requiredSacrifice = 0;
     this.uiState.sacrificeUids = [];
+    this.uiState.lockedTile = null;
+    this.renderer.setHasSelectedFlipCard(false);
+    this.renderer.setLockedTile(null);
     this.renderer.setPreview(null);
   }
 
@@ -249,6 +319,18 @@ class CyberBattleApp {
   _syncUI() {
     if (!this.game) return;
     const viewId = this._getViewPlayerId();
+    const me = this.game.players[viewId];
+    const selCard = this.uiState.selectedCardUid ? me.findHandCard(this.uiState.selectedCardUid) : null;
+    this.renderer.setHasSelectedFlipCard(
+      Boolean(
+        selCard &&
+          selCard.category === CARD_CATEGORY.FLIP &&
+          this.game.activePlayerId === viewId &&
+          !me.isAI &&
+          this.game.phase === PHASE.ACTION
+      )
+    );
+
     this.hud.configureCommanderHeader(this.game, viewId);
     this.hud.renderTelemetry(this.game, viewId);
     this.hud.renderHand(this.game, viewId, this.uiState, {
@@ -267,7 +349,7 @@ class CyberBattleApp {
   }
 
   /* ========================================================================
-     Board Hover & Click Interaction
+     Board Hover, Touch Aim-Lock, D-Pad Nudge, & Deployment
      ======================================================================== */
 
   _handleHoverTile(tile) {
@@ -276,25 +358,84 @@ class CyberBattleApp {
     this._updateBoardPreview();
   }
 
+  _handleTouchAim(tile, { isDoubleTap = false, isDragging = false } = {}) {
+    if (!this.game || this.uiState.busy) return;
+    const viewId = this._getViewPlayerId();
+    const player = this.game.players[viewId];
+    if (this.game.activePlayerId !== viewId || player.isAI || this.game.phase !== PHASE.ACTION) return;
+    if (!this.uiState.selectedCardUid) return;
+
+    const card = player.findHandCard(this.uiState.selectedCardUid);
+    if (!card || card.category !== CARD_CATEGORY.FLIP) return;
+
+    const sameAsLocked =
+      !isDragging &&
+      this.uiState.lockedTile &&
+      this.uiState.lockedTile.r === tile.r &&
+      this.uiState.lockedTile.c === tile.c;
+
+    // Double-tap (or second tap directly on the already-locked valid tile) deploys immediately!
+    if ((isDoubleTap || sameAsLocked) && this.uiState.lockedTile) {
+      const check = validateFlipPlacement(
+        this.game.board,
+        player,
+        card,
+        tile.r,
+        tile.c,
+        this.uiState.rotation
+      );
+      if (check.valid) {
+        this._deployCardAt(tile.r, tile.c);
+        return;
+      }
+    }
+
+    this.uiState.lockedTile = { r: tile.r, c: tile.c };
+    this.uiState.hoveredTile = { r: tile.r, c: tile.c };
+    this.renderer.setLockedTile(this.uiState.lockedTile);
+    this.hud.renderTileScanner(this.game, tile);
+    if (!isDragging) sound.playCardSelect();
+    this._updateBoardPreview();
+  }
+
+  _nudgeLockedTile(dVisualRow, dCol) {
+    if (!this.game || !this.uiState.lockedTile) return;
+    const dr = this.renderer.flipVertical ? -dVisualRow : dVisualRow;
+    const n = this.game.board.size;
+    const r = Math.max(0, Math.min(n - 1, this.uiState.lockedTile.r + dr));
+    const c = Math.max(0, Math.min(n - 1, this.uiState.lockedTile.c + dCol));
+    this.uiState.lockedTile = { r, c };
+    this.uiState.hoveredTile = { r, c };
+    this.renderer.setLockedTile(this.uiState.lockedTile);
+    this.renderer.ensureTileVisible(r, c);
+    this.hud.renderTileScanner(this.game, { r, c });
+    sound.playRotate();
+    this._updateBoardPreview();
+  }
+
   _updateBoardPreview() {
-    if (!this.game || !this.uiState.hoveredTile || !this.uiState.selectedCardUid) {
+    const viewId = this._getViewPlayerId();
+    const activeTile = this.uiState.lockedTile || this.uiState.hoveredTile;
+    if (!this.game || !activeTile || !this.uiState.selectedCardUid) {
       this.renderer.setPreview(null);
+      if (this.game) this.hud.renderTouchAimBar(this.game, viewId, this.uiState, null);
       return;
     }
-    const viewId = this._getViewPlayerId();
     const player = this.game.players[viewId];
     if (this.game.activePlayerId !== viewId || player.isAI || this.game.phase !== PHASE.ACTION) {
       this.renderer.setPreview(null);
+      this.hud.renderTouchAimBar(this.game, viewId, this.uiState, null);
       return;
     }
 
     const card = player.findHandCard(this.uiState.selectedCardUid);
     if (!card || card.category !== CARD_CATEGORY.FLIP) {
       this.renderer.setPreview(null);
+      this.hud.renderTouchAimBar(this.game, viewId, this.uiState, null);
       return;
     }
 
-    const { r, c } = this.uiState.hoveredTile;
+    const { r, c } = activeTile;
     const check = validateFlipPlacement(this.game.board, player, card, r, c, this.uiState.rotation);
     const chainCells = check.valid
       ? computeFlipOnTouchBonus(this.game.board, card, check.cells, player.id)
@@ -306,9 +447,26 @@ class CyberBattleApp {
       chainCells,
       ownerId: player.id,
     });
+    this.hud.renderTouchAimBar(this.game, viewId, this.uiState, check);
   }
 
   async _handleClickTile(r, c) {
+    if (!this.game || this.uiState.busy) return;
+    const viewId = this._getViewPlayerId();
+    const player = this.game.players[viewId];
+    if (this.game.activePlayerId !== viewId || player.isAI || this.game.phase !== PHASE.ACTION) return;
+    if (!this.uiState.selectedCardUid) return;
+
+    // On mobile-width screens, click uses precision aim-lock + Magnifier Loupe first!
+    if (this._isMobileViewport()) {
+      this._handleTouchAim({ r, c }, { isDoubleTap: false, isDragging: false });
+      return;
+    }
+
+    await this._deployCardAt(r, c);
+  }
+
+  async _deployCardAt(r, c) {
     if (!this.game || this.uiState.busy) return;
     const viewId = this._getViewPlayerId();
     const player = this.game.players[viewId];
@@ -408,17 +566,29 @@ class CyberBattleApp {
     sound.playCardSelect();
     this.uiState.selectedCardUid = card.uid;
     this.uiState.rotation = 0;
+    if (card.category !== CARD_CATEGORY.FLIP) {
+      this.uiState.lockedTile = null;
+      this.renderer.setLockedTile(null);
+    }
+    if (this._isMobileViewport() && this.uiState.openMarketTab) {
+      this.uiState.openMarketTab = null;
+    }
     this._syncUI();
   }
 
   _startMarketSacrifice(mode, offer, requiredCount) {
     sound.playCardSelect();
     this.uiState.selectedCardUid = null;
+    this.uiState.lockedTile = null;
+    this.renderer.setLockedTile(null);
     this.uiState.mode = mode;
     this.uiState.pendingMarketOffer = offer;
     this.uiState.requiredSacrifice = requiredCount;
     this.uiState.sacrificeUids = [];
     this.renderer.setPreview(null);
+    if (this._isMobileViewport()) {
+      this.uiState.openMarketTab = null;
+    }
     this._syncUI();
   }
 
@@ -726,10 +896,14 @@ class CyberBattleApp {
     const begin = this.game.beginTurn();
     await this._playEvents(begin.events);
 
-    // Animate 3D card flying from Deck to Human Hand on draw!
+    // Animate 3D card flying from Deck (or Mobile Intel tab) to Human Hand on draw!
     const drawEv = begin.events.find((e) => e.type === 'draw');
     if (drawEv && drawEv.cards.length > 0 && !active.isAI) {
-      const fromRect = getRelativeRect(this.hud.el.deckStack, this.fxLayer);
+      const deckRect = getRelativeRect(this.hud.el.deckStack, this.fxLayer);
+      const fromRect =
+        deckRect.width > 4
+          ? deckRect
+          : getRelativeRect(this.hud.el.tabIntel || this.hud.el.tabTrading, this.fxLayer);
       const toRect = getRelativeRect(this.hud.el.selfHand, this.fxLayer);
       for (const c of drawEv.cards) {
         sound.playCardDraw();

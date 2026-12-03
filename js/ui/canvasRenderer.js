@@ -7,29 +7,44 @@ import { LANDMARK, PLAYER, PLAYER_META } from '../core/constants.js';
 import { generateDiamondBurst } from '../engine/patterns.js';
 
 export class TacticalBoardRenderer {
-  constructor(canvas, { onHoverTile, onClickTile } = {}) {
+  constructor(canvas, { onHoverTile, onClickTile, onTouchAim, onZoomChange } = {}) {
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d');
     this.onHoverTile = onHoverTile || (() => {});
     this.onClickTile = onClickTile || (() => {});
+    this.onTouchAim = onTouchAim || (() => {});
+    this.onZoomChange = onZoomChange || (() => {});
 
     this.game = null;
     this.flipVertical = false; // If true, Row 1 sits at bottom (when human plays Purple P1)
 
-    // Camera pan/zoom state
+    // Camera pan/zoom state (with smooth animated targets)
     this.zoom = 1;
     this.panX = 0;
     this.panY = 0;
+    this.targetZoom = 1;
+    this.targetPanX = 0;
+    this.targetPanY = 0;
+    this.maxZoom = 5.5;
+
+    // Multi-touch & mouse pointer tracking
     this._dragging = false;
     this._dragStart = { x: 0, y: 0, panX: 0, panY: 0 };
+    this._activePointers = new Map();
+    this._pinchState = null;
+    this._touchGesture = null; // { id, startX, startY, panX, panY, mode: 'tap'|'pan'|'aim', moved }
+    this._lastTapInfo = { time: 0, x: 0, y: 0, r: -1, c: -1 };
+    this.isTouchAiming = false;
+    this.hasSelectedFlipCard = false;
 
     // Layout metrics computed on resize
     this.cssW = 800;
     this.cssH = 600;
     this.boardRect = { x: 0, y: 0, size: 500, cell: 10 };
 
-    // Interactive preview state
+    // Interactive preview & mobile target-lock state
     this.hoverTile = null; // { r, c }
+    this.lockedTile = null; // { r, c } for touch precision aim + magnifier loupe
     this.preview = null; // { valid, cells, chainCells, relayPreview, ownerId }
     this.threatHighlight = null; // { cells, attackerId } during Shield Intercept!
 
@@ -53,13 +68,14 @@ export class TacticalBoardRenderer {
     this.game = game;
     this.flipVertical = flipVertical;
     this.preview = null;
+    this.lockedTile = null;
     this.threatHighlight = null;
     this.tileFlashes.clear();
     this.beams = [];
     this.shockwaves = [];
     this.shieldFx = [];
     this.particles = [];
-    this.resetView();
+    this.resetView(true);
     this.resize();
   }
 
@@ -67,14 +83,119 @@ export class TacticalBoardRenderer {
     this.preview = preview;
   }
 
+  setLockedTile(tile) {
+    this.lockedTile = tile;
+  }
+
+  setHasSelectedFlipCard(flag) {
+    this.hasSelectedFlipCard = Boolean(flag);
+  }
+
   setThreatHighlight(highlight) {
     this.threatHighlight = highlight;
   }
 
-  resetView() {
-    this.zoom = 1;
-    this.panX = 0;
-    this.panY = 0;
+  resetView(immediate = false) {
+    this.targetZoom = 1;
+    this.targetPanX = 0;
+    this.targetPanY = 0;
+    if (immediate) {
+      this.zoom = 1;
+      this.panX = 0;
+      this.panY = 0;
+    }
+    this.onZoomChange(this.targetZoom);
+  }
+
+  stepZoom(factor) {
+    const next = Math.max(1, Math.min(this.maxZoom, this.targetZoom * factor));
+    const ratio = next / this.targetZoom;
+    this.targetZoom = next;
+    if (next <= 1.04) {
+      this.targetZoom = 1;
+      this.targetPanX = 0;
+      this.targetPanY = 0;
+    } else {
+      this.targetPanX *= ratio;
+      this.targetPanY *= ratio;
+      this._clampTargetPan();
+    }
+    this.onZoomChange(this.targetZoom);
+  }
+
+  /**
+   * Smoothly glides & zooms camera directly to a strategic sector on the 50x50 board.
+   * Ideal for mobile one-tap navigation: 'home' | 'mid' | 'enemy' | 'all'
+   */
+  focusZone(zone) {
+    if (!this.game || zone === 'all') {
+      this.resetView(false);
+      return;
+    }
+    const n = this.game.board.size;
+    const desiredZoom = n >= 40 ? (this.cssW < 640 ? 2.75 : 2.2) : 1.85;
+    let targetVisualRow = n * 0.5;
+    if (zone === 'home') {
+      targetVisualRow = n * 0.85; // Player's home sector is always oriented at the bottom
+    } else if (zone === 'enemy') {
+      targetVisualRow = n * 0.14;
+    } else if (zone === 'mid') {
+      targetVisualRow = n * 0.5;
+    }
+
+    this.targetZoom = Math.min(this.maxZoom, desiredZoom);
+    const zoomedSize = this.boardRect.size * this.targetZoom;
+    const normOffsetY = (targetVisualRow / n - 0.5) * zoomedSize;
+    this.targetPanX = 0;
+    this.targetPanY = -normOffsetY;
+    this._clampTargetPan();
+    this.onZoomChange(this.targetZoom);
+  }
+
+  /**
+   * Keeps a specific tile comfortably in view when nudging with the mobile D-pad while zoomed in.
+   */
+  ensureTileVisible(r, c) {
+    if (!this.game || this.targetZoom <= 1.05) return;
+    const n = this.game.board.size;
+    const vr = this._toVisualRow(r);
+    const zoomedSize = this.boardRect.size * this.targetZoom;
+    const cx = this.boardRect.x + this.boardRect.size / 2;
+    const cy = this.boardRect.y + this.boardRect.size / 2;
+    const tx = cx - zoomedSize / 2 + this.targetPanX + ((c + 0.5) / n) * zoomedSize;
+    const ty = cy - zoomedSize / 2 + this.targetPanY + ((vr + 0.5) / n) * zoomedSize;
+
+    const marginX = 48;
+    const marginTop = 108;
+    const marginBot = 210;
+    if (tx < marginX) this.targetPanX += marginX - tx;
+    else if (tx > this.cssW - marginX) this.targetPanX -= tx - (this.cssW - marginX);
+
+    if (ty < marginTop) this.targetPanY += marginTop - ty;
+    else if (ty > this.cssH - marginBot) this.targetPanY -= ty - (this.cssH - marginBot);
+
+    this._clampTargetPan();
+  }
+
+  zoomToScreenPoint(clientX, clientY, nextZoom) {
+    const clamped = Math.max(1, Math.min(this.maxZoom, nextZoom));
+    const rect = this.canvas.getBoundingClientRect();
+    const mx = clientX - rect.left;
+    const my = clientY - rect.top;
+    const cx = this.boardRect.x + this.boardRect.size / 2 + this.targetPanX;
+    const cy = this.boardRect.y + this.boardRect.size / 2 + this.targetPanY;
+    const ratio = clamped / this.targetZoom;
+    this.targetPanX -= (mx - cx) * (ratio - 1);
+    this.targetPanY -= (my - cy) * (ratio - 1);
+    this.targetZoom = clamped;
+    if (this.targetZoom <= 1.02) {
+      this.targetZoom = 1;
+      this.targetPanX = 0;
+      this.targetPanY = 0;
+    } else {
+      this._clampTargetPan();
+    }
+    this.onZoomChange(this.targetZoom);
   }
 
   resize() {
@@ -82,21 +203,40 @@ export class TacticalBoardRenderer {
     if (!parent) return;
     const rect = parent.getBoundingClientRect();
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    this.cssW = Math.max(300, rect.width);
-    this.cssH = Math.max(300, rect.height);
+    this.cssW = Math.max(280, rect.width);
+    this.cssH = Math.max(280, rect.height);
     this.canvas.width = Math.round(this.cssW * dpr);
     this.canvas.height = Math.round(this.cssH * dpr);
     this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     this._computeBaseBoardRect();
+    this._clampTargetPan();
+    this._clampPan();
   }
 
   _computeBaseBoardRect() {
     const n = this.game ? this.game.board.size : 50;
-    // Frame the full 50x50 grid cleanly between top telemetry pill and bottom 3D hand dock
-    const compact = this.cssW < 960;
-    const padTop = compact ? 64 : 78;
-    const padBottom = compact ? 168 : 196;
-    const padSides = compact ? 28 : 72;
+    const isPhone = this.cssW <= 820;
+    const isShortLandscape = this.cssH <= 540;
+
+    let padTop = 78;
+    let padBottom = 196;
+    let padSides = 72;
+
+    if (isShortLandscape) {
+      padTop = 52;
+      padBottom = 132;
+      padSides = 16;
+    } else if (isPhone) {
+      // Maximize horizontal screen width on portrait phones cleanly below HUD/Camera bar & above hand
+      padTop = 124;
+      padBottom = 176;
+      padSides = 16;
+    } else if (this.cssW < 1040) {
+      padTop = 74;
+      padBottom = 188;
+      padSides = 36;
+    }
+
     const availW = Math.max(220, this.cssW - padSides * 2);
     const availH = Math.max(220, this.cssH - padTop - padBottom);
     const baseSize = Math.floor(Math.min(availW, availH));
@@ -129,8 +269,8 @@ export class TacticalBoardRenderer {
     return {
       cx: canvasRect.left + x + (c + 0.5) * cell,
       cy: canvasRect.top + y + (vr + 0.5) * cell,
-      width: Math.max(64, cell * 4),
-      height: Math.max(90, cell * 5.6),
+      width: Math.max(58, cell * 3.5),
+      height: Math.max(82, cell * 4.9),
     };
   }
 
@@ -165,10 +305,69 @@ export class TacticalBoardRenderer {
 
   _bindEvents() {
     window.addEventListener('resize', () => this.resize());
+    if (window.visualViewport) {
+      window.visualViewport.addEventListener('resize', () => this.resize());
+    }
 
     this.canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 
     this.canvas.addEventListener('pointerdown', (e) => {
+      // Touch pointer handling: supports 2-finger pinch-zoom, 1-finger pan, & precision aim-drag!
+      if (e.pointerType === 'touch') {
+        e.preventDefault();
+        try {
+          this.canvas.setPointerCapture(e.pointerId);
+        } catch {
+          // ignore
+        }
+        this._activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+        if (this._activePointers.size === 2) {
+          this._touchGesture = null;
+          this.isTouchAiming = false;
+          const pts = Array.from(this._activePointers.values());
+          const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+          const midX = (pts[0].x + pts[1].x) / 2;
+          const midY = (pts[0].y + pts[1].y) / 2;
+          this._pinchState = {
+            startDist: Math.max(12, dist),
+            startZoom: this.zoom,
+            startPanX: this.panX,
+            startPanY: this.panY,
+            startMidX: midX,
+            startMidY: midY,
+          };
+          return;
+        }
+
+        if (this._activePointers.size === 1) {
+          const tile = this._screenToTile(e.clientX, e.clientY);
+          // Decide whether dragging slides the precision aim-loupe or pans the zoomed board
+          const startOnLocked =
+            this.hasSelectedFlipCard &&
+            this.lockedTile &&
+            tile &&
+            Math.abs(tile.r - this.lockedTile.r) <= 3 &&
+            Math.abs(tile.c - this.lockedTile.c) <= 3;
+
+          const preferAimDrag =
+            this.hasSelectedFlipCard && (this.zoom <= 1.08 || startOnLocked);
+
+          this._touchGesture = {
+            id: e.pointerId,
+            startX: e.clientX,
+            startY: e.clientY,
+            panX: this.panX,
+            panY: this.panY,
+            preferAimDrag,
+            mode: 'tap',
+            moved: false,
+          };
+        }
+        return;
+      }
+
+      // Desktop mouse handling
       if (e.button === 1 || e.button === 2 || e.shiftKey) {
         this._dragging = true;
         this._dragStart = { x: e.clientX, y: e.clientY, panX: this.panX, panY: this.panY };
@@ -182,10 +381,87 @@ export class TacticalBoardRenderer {
     });
 
     this.canvas.addEventListener('pointermove', (e) => {
+      if (e.pointerType === 'touch') {
+        if (!this._activePointers.has(e.pointerId)) return;
+        this._activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+        // 2-Finger Pinch-to-Zoom + Pan
+        if (this._activePointers.size === 2 && this._pinchState) {
+          const pts = Array.from(this._activePointers.values());
+          const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+          const midX = (pts[0].x + pts[1].x) / 2;
+          const midY = (pts[0].y + pts[1].y) / 2;
+
+          const scale = dist / this._pinchState.startDist;
+          const nextZoom = Math.max(1, Math.min(this.maxZoom, this._pinchState.startZoom * scale));
+
+          const rect = this.canvas.getBoundingClientRect();
+          const cx = this.boardRect.x + this.boardRect.size / 2;
+          const cy = this.boardRect.y + this.boardRect.size / 2;
+          const relMidX = this._pinchState.startMidX - rect.left - (cx + this._pinchState.startPanX);
+          const relMidY = this._pinchState.startMidY - rect.top - (cy + this._pinchState.startPanY);
+          const zoomRatio = nextZoom / this._pinchState.startZoom;
+
+          this.zoom = nextZoom;
+          this.targetZoom = nextZoom;
+          this.panX =
+            this._pinchState.startPanX +
+            (midX - this._pinchState.startMidX) -
+            relMidX * (zoomRatio - 1);
+          this.panY =
+            this._pinchState.startPanY +
+            (midY - this._pinchState.startMidY) -
+            relMidY * (zoomRatio - 1);
+
+          if (this.zoom <= 1.02) {
+            this.zoom = 1;
+            this.targetZoom = 1;
+            this.panX = 0;
+            this.panY = 0;
+          } else {
+            this._clampPan();
+          }
+          this.targetPanX = this.panX;
+          this.targetPanY = this.panY;
+          this.onZoomChange(this.zoom);
+          return;
+        }
+
+        // 1-Finger Pan or Precision Aim-Drag
+        if (this._touchGesture && this._touchGesture.id === e.pointerId) {
+          const dx = e.clientX - this._touchGesture.startX;
+          const dy = e.clientY - this._touchGesture.startY;
+          if (!this._touchGesture.moved && Math.hypot(dx, dy) > 8) {
+            this._touchGesture.moved = true;
+            this._touchGesture.mode = this._touchGesture.preferAimDrag ? 'aim' : 'pan';
+          }
+
+          if (this._touchGesture.mode === 'pan') {
+            this.panX = this._touchGesture.panX + dx;
+            this.panY = this._touchGesture.panY + dy;
+            this._clampPan();
+            this.targetPanX = this.panX;
+            this.targetPanY = this.panY;
+          } else if (this._touchGesture.mode === 'aim') {
+            this.isTouchAiming = true;
+            // Slight upward offset (-28px) while finger-dragging so tile isn't hidden under thumb
+            const tile = this._screenToTile(e.clientX, e.clientY - 28);
+            if (tile) {
+              this.hoverTile = tile;
+              this.onTouchAim(tile, { isDoubleTap: false, isDragging: true });
+            }
+          }
+        }
+        return;
+      }
+
+      // Desktop mouse move
       if (this._dragging) {
         this.panX = this._dragStart.panX + (e.clientX - this._dragStart.x);
         this.panY = this._dragStart.panY + (e.clientY - this._dragStart.y);
         this._clampPan();
+        this.targetPanX = this.panX;
+        this.targetPanY = this.panY;
         return;
       }
       const tile = this._screenToTile(e.clientX, e.clientY);
@@ -198,7 +474,53 @@ export class TacticalBoardRenderer {
       }
     });
 
-    this.canvas.addEventListener('pointerup', (e) => {
+    const handlePointerEnd = (e) => {
+      if (e.pointerType === 'touch') {
+        this._activePointers.delete(e.pointerId);
+        if (this._activePointers.size < 2) {
+          this._pinchState = null;
+        }
+        if (this._touchGesture && this._touchGesture.id === e.pointerId) {
+          const gest = this._touchGesture;
+          this._touchGesture = null;
+          this.isTouchAiming = false;
+
+          if (!gest.moved) {
+            const tile = this._screenToTile(e.clientX, e.clientY);
+            const now = performance.now();
+            const isDoubleTap =
+              now - this._lastTapInfo.time < 340 &&
+              Math.hypot(e.clientX - this._lastTapInfo.x, e.clientY - this._lastTapInfo.y) < 38;
+
+            this._lastTapInfo = {
+              time: now,
+              x: e.clientX,
+              y: e.clientY,
+              r: tile?.r ?? -1,
+              c: tile?.c ?? -1,
+            };
+
+            if (tile) {
+              if (this.hasSelectedFlipCard) {
+                this.hoverTile = tile;
+                this.onTouchAim(tile, { isDoubleTap, isDragging: false });
+              } else if (isDoubleTap) {
+                // Classic mobile Minesweeper double-tap zoom toggle when exploring!
+                if (this.targetZoom < 1.8) {
+                  this.zoomToScreenPoint(e.clientX, e.clientY, 2.8);
+                } else {
+                  this.resetView(false);
+                }
+              } else {
+                this.hoverTile = tile;
+                this.onHoverTile(tile);
+              }
+            }
+          }
+        }
+        return;
+      }
+
       if (this._dragging) {
         this._dragging = false;
         try {
@@ -207,9 +529,13 @@ export class TacticalBoardRenderer {
           // ignore
         }
       }
-    });
+    };
 
-    this.canvas.addEventListener('pointerleave', () => {
+    this.canvas.addEventListener('pointerup', handlePointerEnd);
+    this.canvas.addEventListener('pointercancel', handlePointerEnd);
+
+    this.canvas.addEventListener('pointerleave', (e) => {
+      if (e.pointerType === 'touch') return;
       this._dragging = false;
       this.hoverTile = null;
       this.onHoverTile(null);
@@ -219,36 +545,27 @@ export class TacticalBoardRenderer {
       'wheel',
       (e) => {
         e.preventDefault();
-        const factor = e.deltaY < 0 ? 1.14 : 0.88;
-        const nextZoom = Math.max(1, Math.min(3.4, this.zoom * factor));
-        if (nextZoom === this.zoom) return;
-
-        // Zoom smoothly toward mouse cursor
-        const rect = this.canvas.getBoundingClientRect();
-        const mx = e.clientX - rect.left;
-        const my = e.clientY - rect.top;
-        const cx = this.boardRect.x + this.boardRect.size / 2 + this.panX;
-        const cy = this.boardRect.y + this.boardRect.size / 2 + this.panY;
-        const ratio = nextZoom / this.zoom;
-        this.panX -= (mx - cx) * (ratio - 1);
-        this.panY -= (my - cy) * (ratio - 1);
-        this.zoom = nextZoom;
-        if (this.zoom <= 1.01) {
-          this.zoom = 1;
-          this.panX = 0;
-          this.panY = 0;
-        } else {
-          this._clampPan();
-        }
+        const factor = e.deltaY < 0 ? 1.16 : 0.86;
+        this.zoomToScreenPoint(e.clientX, e.clientY, this.targetZoom * factor);
+        // Snappy desktop scroll response
+        this.zoom = this.targetZoom;
+        this.panX = this.targetPanX;
+        this.panY = this.targetPanY;
       },
       { passive: false }
     );
   }
 
   _clampPan() {
-    const maxPan = (this.boardRect.size * (this.zoom - 1)) * 0.6 + 80;
+    const maxPan = this.boardRect.size * (this.zoom - 1) * 0.56 + 64;
     this.panX = Math.max(-maxPan, Math.min(maxPan, this.panX));
     this.panY = Math.max(-maxPan, Math.min(maxPan, this.panY));
+  }
+
+  _clampTargetPan() {
+    const maxPan = this.boardRect.size * (this.targetZoom - 1) * 0.56 + 64;
+    this.targetPanX = Math.max(-maxPan, Math.min(maxPan, this.targetPanX));
+    this.targetPanY = Math.max(-maxPan, Math.min(maxPan, this.targetPanY));
   }
 
   /* ========================================================================
@@ -381,6 +698,24 @@ export class TacticalBoardRenderer {
     const ctx = this.ctx;
     ctx.clearRect(0, 0, this.cssW, this.cssH);
     if (!this.game) return;
+
+    // Smooth camera glide for Sector Jumps, Zoom buttons, and Double-Tap Zoom
+    const lerp = 0.22;
+    if (Math.abs(this.targetZoom - this.zoom) > 0.002) {
+      this.zoom += (this.targetZoom - this.zoom) * lerp;
+    } else {
+      this.zoom = this.targetZoom;
+    }
+    if (Math.abs(this.targetPanX - this.panX) > 0.25) {
+      this.panX += (this.targetPanX - this.panX) * lerp;
+    } else {
+      this.panX = this.targetPanX;
+    }
+    if (Math.abs(this.targetPanY - this.panY) > 0.25) {
+      this.panY += (this.targetPanY - this.panY) * lerp;
+    } else {
+      this.panY = this.targetPanY;
+    }
 
     const board = this.game.board;
     const n = board.size;
@@ -520,6 +855,11 @@ export class TacticalBoardRenderer {
     this._drawRowControlMargins(ctx, board, bx, by, bs, cell);
 
     ctx.restore();
+
+    // 11. Floating Holographic Magnifier Loupe for precision touch aiming on 50x50!
+    if (this.lockedTile && (this.isTouchAiming || cell < 19 || this.cssW <= 820)) {
+      this._drawMagnifierLoupe(ctx, board, this.lockedTile, now);
+    }
   }
 
   _drawBoardChassis(ctx, bx, by, bs, now) {
@@ -792,6 +1132,29 @@ export class TacticalBoardRenderer {
       ctx.fillRect(bx + c * cell, by + vr * cell, cell, cell);
       ctx.strokeRect(bx + c * cell + 0.5, by + vr * cell + 0.5, cell - 1, cell - 1);
     }
+
+    // 4. Touch Aim-Lock crosshair beacon around anchor tile
+    if (this.lockedTile) {
+      const lvr = this._toVisualRow(this.lockedTile.r);
+      const lcx = bx + (this.lockedTile.c + 0.5) * cell;
+      const lcy = by + (lvr + 0.5) * cell;
+      const rad = Math.max(10, cell * 1.15);
+      ctx.save();
+      ctx.strokeStyle = valid ? '#b8fff8' : '#ff94aa';
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.arc(lcx, lcy, rad, 0, Math.PI * 2);
+      ctx.moveTo(lcx - rad - 5, lcy);
+      ctx.lineTo(lcx - rad + 4, lcy);
+      ctx.moveTo(lcx + rad - 4, lcy);
+      ctx.lineTo(lcx + rad + 5, lcy);
+      ctx.moveTo(lcx, lcy - rad - 5);
+      ctx.lineTo(lcx, lcy - rad + 4);
+      ctx.moveTo(lcx, lcy + rad - 4);
+      ctx.lineTo(lcx, lcy + rad + 5);
+      ctx.stroke();
+      ctx.restore();
+    }
   }
 
   _drawRowControlMargins(ctx, board, bx, by, bs, cell) {
@@ -799,9 +1162,9 @@ export class TacticalBoardRenderer {
     const rc = this.game.victory?.rowControl;
     if (!rc) return;
 
-    const stripW = 5;
-    const leftX = bx - 12;
-    const rightX = bx + bs + 7;
+    const stripW = this.cssW <= 820 ? 3.5 : 5;
+    const leftX = bx - (this.cssW <= 820 ? 8 : 12);
+    const rightX = bx + bs + (this.cssW <= 820 ? 4.5 : 7);
 
     for (let r = 0; r < n; r++) {
       const vr = this._toVisualRow(r);
@@ -819,7 +1182,9 @@ export class TacticalBoardRenderer {
       ctx.fillRect(rightX, y, stripW, h);
     }
 
-    // Crisp side zone labels
+    // Only draw side text labels when left margin has comfortable space
+    if (bx < 68) return;
+
     ctx.save();
     ctx.font = '700 9px "JetBrains Mono", monospace';
     ctx.textAlign = 'right';
@@ -837,6 +1202,150 @@ export class TacticalBoardRenderer {
     ctx.fillText(topRowLabel, bx - 22, by + cell * 0.5);
     ctx.fillStyle = this.flipVertical ? 'rgba(192, 132, 252, 0.78)' : 'rgba(20, 241, 217, 0.78)';
     ctx.fillText(botRowLabel, bx - 22, by + bs - cell * 0.5);
+    ctx.restore();
+  }
+
+  /**
+   * Draws a futuristic circular Cryo-Glass Magnifier Loupe (9x9 high-zoom micro-grid)
+   * when aiming with touch on a 50x50 board so thumbs never block exact tile targeting!
+   */
+  _drawMagnifierLoupe(ctx, board, centerTile, now) {
+    const radius = this.cssW <= 420 ? 54 : 62;
+    const tr = this._getTransformedRect();
+    const targetScreenX = tr.x + (centerTile.c + 0.5) * tr.cell;
+    // Place loupe on opposite horizontal side of target so it never covers what you're looking at
+    const placeLeft = targetScreenX > this.cssW * 0.5;
+    const cx = placeLeft ? radius + 16 : this.cssW - radius - 16;
+    const cy = Math.max(radius + 108, Math.min(this.cssH * 0.34, radius + 116));
+
+    const span = 9; // 9x9 tiles inside the lens
+    const lCell = (radius * 2) / span;
+    const half = Math.floor(span / 2);
+
+    const previewSet = new Set();
+    const chainSet = new Set();
+    if (this.preview?.cells) {
+      for (const p of this.preview.cells) previewSet.add(`${p.r},${p.c}`);
+    }
+    if (this.preview?.chainCells) {
+      for (const p of this.preview.chainCells) chainSet.add(`${p.r},${p.c}`);
+    }
+    const valid = this.preview ? this.preview.valid : true;
+
+    ctx.save();
+    // Outer cryo-glass shadow ring
+    ctx.shadowColor = valid ? 'rgba(20, 241, 217, 0.48)' : 'rgba(255, 92, 130, 0.5)';
+    ctx.shadowBlur = 20;
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(4, 18, 26, 0.92)';
+    ctx.fill();
+    ctx.restore();
+
+    // Clip to circular lens
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius - 1.5, 0, Math.PI * 2);
+    ctx.clip();
+
+    const centerVr = this._toVisualRow(centerTile.r);
+    const pulse = 0.5 + 0.5 * Math.sin(now * 0.01);
+
+    for (let dvr = -half - 1; dvr <= half + 1; dvr++) {
+      for (let dc = -half - 1; dc <= half + 1; dc++) {
+        const vr = centerVr + dvr;
+        const r = this._toCanonicalRow(vr);
+        const c = centerTile.c + dc;
+        const x = cx + (dc - 0.5) * lCell;
+        const y = cy + (dvr - 0.5) * lCell;
+
+        if (!board.inBounds(r, c)) {
+          ctx.fillStyle = 'rgba(2, 8, 12, 0.95)';
+          ctx.fillRect(x, y, lCell, lCell);
+          continue;
+        }
+
+        const owner = board.getOwner(r, c);
+        if (owner === PLAYER.P2) {
+          ctx.fillStyle = 'rgba(16, 224, 202, 0.85)';
+        } else if (owner === PLAYER.P1) {
+          ctx.fillStyle = 'rgba(174, 88, 255, 0.85)';
+        } else {
+          const isMid = board.preset.midRows.includes(r);
+          ctx.fillStyle = isMid
+            ? 'rgba(255, 214, 102, 0.16)'
+            : (r + c) % 2 === 0
+              ? 'rgba(20, 52, 64, 0.5)'
+              : 'rgba(12, 34, 44, 0.45)';
+        }
+        ctx.fillRect(x + 0.6, y + 0.6, lCell - 1.2, lCell - 1.2);
+
+        // Landmarks inside lens
+        const lm = board.getLandmark(r, c);
+        if (lm === LANDMARK.TRADING_POST) {
+          ctx.strokeStyle = '#ffd166';
+          ctx.lineWidth = 1.4;
+          ctx.strokeRect(x + 2, y + 2, lCell - 4, lCell - 4);
+        } else if (lm === LANDMARK.RELAY_NODE) {
+          ctx.fillStyle = board.isRelayReady(r, c) ? '#98fff5' : '#648a94';
+          ctx.beginPath();
+          ctx.arc(x + lCell / 2, y + lCell / 2, lCell * 0.28, 0, Math.PI * 2);
+          ctx.fill();
+        } else if (lm === LANDMARK.BUNKER) {
+          ctx.strokeStyle = '#fff0a6';
+          ctx.lineWidth = 1.6;
+          ctx.strokeRect(x + 2.5, y + 2.5, lCell - 5, lCell - 5);
+        }
+
+        // Pattern ghost overlay inside lens
+        const key = `${r},${c}`;
+        if (chainSet.has(key)) {
+          ctx.fillStyle = `rgba(130, 255, 148, ${0.42 + pulse * 0.25})`;
+          ctx.fillRect(x + 0.6, y + 0.6, lCell - 1.2, lCell - 1.2);
+        }
+        if (previewSet.has(key)) {
+          ctx.fillStyle = valid
+            ? `rgba(45, 255, 232, ${0.42 + pulse * 0.25})`
+            : `rgba(255, 78, 108, ${0.42 + pulse * 0.25})`;
+          ctx.fillRect(x + 0.6, y + 0.6, lCell - 1.2, lCell - 1.2);
+          ctx.strokeStyle = valid ? '#e2fffc' : '#ffb4c4';
+          ctx.lineWidth = 1.2;
+          ctx.strokeRect(x + 1, y + 1, lCell - 2, lCell - 2);
+        }
+      }
+    }
+
+    // Center surgical reticle inside lens
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 1.4;
+    ctx.strokeRect(cx - lCell / 2 + 0.5, cy - lCell / 2 + 0.5, lCell - 1, lCell - 1);
+
+    ctx.restore();
+
+    // Translucent lens bezel ring + coordinate badge at bottom of loupe
+    ctx.save();
+    ctx.strokeStyle = valid ? 'rgba(130, 255, 246, 0.88)' : 'rgba(255, 118, 148, 0.9)';
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+    ctx.stroke();
+
+    const tag = `R${String(centerTile.r + 1).padStart(2, '0')}:C${String(centerTile.c + 1).padStart(2, '0')}`;
+    const pillW = 68;
+    const pillH = 18;
+    ctx.fillStyle = 'rgba(4, 18, 26, 0.92)';
+    ctx.strokeStyle = valid ? '#14f1d9' : '#ff5c82';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.roundRect(cx - pillW / 2, cy + radius - 10, pillW, pillH, 9);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.font = '700 9.5px "JetBrains Mono", monospace';
+    ctx.fillStyle = '#ebfffd';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(tag, cx, cy + radius - 1);
     ctx.restore();
   }
 

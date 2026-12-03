@@ -27,6 +27,7 @@ export class HudController {
 
       // Comms
       commsDock: document.getElementById('dock-comms'),
+      commsToast: document.getElementById('comms-toast'),
       aiAvatarRing: document.getElementById('ai-avatar-ring'),
       aiWaveLine: document.getElementById('ai-wave-line'),
       commsName: document.getElementById('comms-name'),
@@ -44,13 +45,18 @@ export class HudController {
       tabTrading: document.getElementById('tab-trading'),
       tabShields: document.getElementById('tab-shields'),
       tabUpgrades: document.getElementById('tab-upgrades'),
+      tabIntel: document.getElementById('tab-intel'),
       badgeTradeCost: document.getElementById('badge-trade-cost'),
       badgeShieldCount: document.getElementById('badge-shield-count'),
       badgeUpgradeReady: document.getElementById('badge-upgrade-ready'),
+      badgeMobileDeck: document.getElementById('badge-mobile-deck'),
       marketWindow: document.getElementById('market-window'),
       marketWinTitle: document.getElementById('market-win-title'),
       marketWinSub: document.getElementById('market-win-sub'),
       marketWinBody: document.getElementById('market-win-body'),
+
+      // Camera bar
+      camZoomReadout: document.getElementById('cam-zoom-readout'),
 
       // Bottom-left upgrades & log
       installedUpgradesRow: document.getElementById('installed-upgrades-row'),
@@ -63,8 +69,12 @@ export class HudController {
       scannerCoords: document.getElementById('scanner-coords'),
       scannerDetail: document.getElementById('scanner-detail'),
 
-      // Bottom-center hand dock
+      // Bottom-center hand dock & touch aim bar
       handDock: document.getElementById('hand-dock'),
+      touchAimBar: document.getElementById('touch-aim-bar'),
+      btnAimRotate: document.getElementById('btn-aim-rotate'),
+      btnAimDeploy: document.getElementById('btn-aim-deploy'),
+      btnAimCancel: document.getElementById('btn-aim-cancel'),
       selfHand: document.getElementById('self-hand'),
       reserveSlots: document.getElementById('reserve-slots'),
       contextStatus: document.getElementById('context-status'),
@@ -90,6 +100,7 @@ export class HudController {
 
     this._typeTimer = null;
     this._waveTimer = null;
+    this._toastTimer = null;
     this._bindCollapseButtons();
   }
 
@@ -100,6 +111,9 @@ export class HudController {
         if (!dock) return;
         const collapsed = dock.classList.toggle('is-collapsed');
         btn.textContent = collapsed ? '+' : '−';
+        if (btn.dataset.collapse === 'dock-comms' && !collapsed && this.el.commsToast) {
+          this.el.commsToast.classList.add('hidden');
+        }
       });
     });
 
@@ -108,6 +122,28 @@ export class HudController {
       toggleHandBtn.addEventListener('click', () => {
         const min = this.el.handDock.classList.toggle('is-minimized');
         toggleHandBtn.textContent = min ? '▴' : '▾';
+      });
+    }
+  }
+
+  setCommsCollapsed(collapsed) {
+    if (!this.el.commsDock) return;
+    this.el.commsDock.classList.toggle('is-collapsed', collapsed);
+    const btn = this.el.commsDock.querySelector('[data-collapse="dock-comms"]');
+    if (btn) btn.textContent = collapsed ? '+' : '−';
+  }
+
+  updateZoomReadout(zoom, activeZone = null) {
+    if (this.el.camZoomReadout) {
+      this.el.camZoomReadout.textContent = `${zoom.toFixed(1)}×`;
+    }
+    if (activeZone) {
+      document.querySelectorAll('.cam-btn[data-zone]').forEach((btn) => {
+        btn.classList.toggle('is-active', btn.dataset.zone === activeZone);
+      });
+    } else if (zoom <= 1.04) {
+      document.querySelectorAll('.cam-btn[data-zone]').forEach((btn) => {
+        btn.classList.toggle('is-active', btn.dataset.zone === 'all');
       });
     }
   }
@@ -133,6 +169,7 @@ export class HudController {
 
   /**
    * Animates an expressive typed-out Commander banter message with live waveform wiggle!
+   * Also flashes a sleek auto-fading toast if Comms is collapsed (ideal on mobile!).
    */
   speakCommander(line) {
     if (!line) return;
@@ -141,6 +178,15 @@ export class HudController {
 
     this.el.aiAvatarRing.classList.add('is-speaking');
     this.el.commsSpeech.textContent = '';
+
+    if (this.el.commsDock.classList.contains('is-collapsed') && this.el.commsToast) {
+      clearTimeout(this._toastTimer);
+      this.el.commsToast.textContent = `“${line}”`;
+      this.el.commsToast.classList.remove('hidden');
+      this._toastTimer = setTimeout(() => {
+        this.el.commsToast.classList.add('hidden');
+      }, 4200);
+    }
 
     let i = 0;
     this._typeTimer = setInterval(() => {
@@ -299,6 +345,9 @@ export class HudController {
     // Deck Counts
     this.el.deckCount.textContent = `${me.deck.length}`;
     this.el.discardCount.textContent = `${me.discard.length}`;
+    if (this.el.badgeMobileDeck) {
+      this.el.badgeMobileDeck.textContent = `${me.deck.length}`;
+    }
 
     // Shield Reserve Mini-Dock
     this.el.reserveSlots.innerHTML = '';
@@ -405,21 +454,30 @@ export class HudController {
       return;
     }
 
+    const compact = window.innerWidth <= 820;
+
     if (uiState.selectedCardUid) {
       const card = me.findHandCard(uiState.selectedCardUid);
       if (card) {
         if (card.category === CARD_CATEGORY.FLIP) {
-          this.el.contextStatus.textContent = `${card.name} — Click highlighted tile on board (${card.tagline})`;
-          if (card.rotatable) this.el.btnRotate.classList.remove('hidden');
+          this.el.contextStatus.textContent = compact
+            ? `${card.name}: Tap board to aim`
+            : `${card.name} — Click highlighted tile on board (${card.tagline})`;
+          if (card.rotatable && !uiState.lockedTile) {
+            this.el.btnRotate.classList.remove('hidden');
+            this.el.btnRotate.textContent = compact ? '↻ Rotate' : '↻ Rotate (R)';
+          }
           this.el.btnCancelSelection.classList.remove('hidden');
           this.el.btnPassTurn.classList.add('hidden');
           return;
         }
         if (card.category === CARD_CATEGORY.TECH) {
-          this.el.contextStatus.textContent = `${card.name} — ${card.tagline}`;
+          this.el.contextStatus.textContent = compact
+            ? `${card.name}`
+            : `${card.name} — ${card.tagline}`;
           this.el.btnConfirmAction.classList.remove('hidden');
           this.el.btnConfirmAction.disabled = false;
-          this.el.btnConfirmAction.textContent = `⚡ Activate ${card.name}`;
+          this.el.btnConfirmAction.textContent = compact ? `⚡ Activate` : `⚡ Activate ${card.name}`;
           this.el.btnCancelSelection.classList.remove('hidden');
           this.el.btnPassTurn.classList.add('hidden');
           return;
@@ -427,17 +485,55 @@ export class HudController {
       }
     }
 
-    this.el.contextStatus.textContent = 'Your Turn • Select a card to deploy, or open Trade / Shield / Forge';
+    this.el.contextStatus.textContent = compact
+      ? 'Tap a card to deploy'
+      : 'Your Turn • Select a card to deploy, or open Trade / Shield / Forge';
   }
 
   /**
-   * Renders the expandable top-right Market Overlay window ('trading' | 'shields' | 'upgrades' | null).
+   * Shows precision 1-tile D-pad + Deploy bar when aiming a Flip card on touch/mobile.
+   */
+  renderTouchAimBar(game, viewPlayerId, uiState, previewCheck) {
+    if (!this.el.touchAimBar) return;
+    const contextBar = document.getElementById('context-bar');
+    const me = game.players[viewPlayerId];
+    const card = uiState.selectedCardUid ? me.findHandCard(uiState.selectedCardUid) : null;
+    const active =
+      game.activePlayerId === viewPlayerId &&
+      !me.isAI &&
+      game.phase === PHASE.ACTION &&
+      card &&
+      card.category === CARD_CATEGORY.FLIP &&
+      uiState.lockedTile;
+
+    if (!active) {
+      this.el.touchAimBar.classList.add('hidden');
+      if (contextBar) contextBar.classList.remove('hidden');
+      return;
+    }
+
+    this.el.touchAimBar.classList.remove('hidden');
+    if (contextBar) contextBar.classList.add('hidden');
+    this.el.btnAimRotate.classList.toggle('hidden', !card.rotatable);
+
+    const { r, c } = uiState.lockedTile;
+    const coord = `R${r + 1}:C${c + 1}`;
+    const valid = Boolean(previewCheck?.valid);
+    this.el.btnAimDeploy.disabled = !valid;
+    this.el.btnAimDeploy.textContent = valid ? `✓ DEPLOY ${coord}` : `✕ ${coord}`;
+    this.el.btnAimDeploy.classList.toggle('btn-teal', valid);
+    this.el.btnAimDeploy.classList.toggle('btn-danger', !valid);
+  }
+
+  /**
+   * Renders the expandable top-right Market Overlay window ('trading' | 'shields' | 'upgrades' | 'intel' | null).
    */
   renderMarketWindow(game, viewPlayerId, uiState, callbacks) {
     const tab = uiState.openMarketTab;
     this.el.tabTrading.classList.toggle('is-open', tab === 'trading');
     this.el.tabShields.classList.toggle('is-open', tab === 'shields');
     this.el.tabUpgrades.classList.toggle('is-open', tab === 'upgrades');
+    if (this.el.tabIntel) this.el.tabIntel.classList.toggle('is-open', tab === 'intel');
 
     if (!tab) {
       this.el.marketWindow.classList.add('hidden');
@@ -450,6 +546,51 @@ export class HudController {
       game.activePlayerId === viewPlayerId && !me.isAI && game.phase === PHASE.ACTION;
     const body = this.el.marketWinBody;
     body.innerHTML = '';
+
+    if (tab === 'intel') {
+      const vic = game.victory.players[me.id];
+      const opp = game.getOpponent(me.id);
+      const oppVic = game.victory.players[opp.id];
+      this.el.marketWinTitle.textContent = 'TACTICAL INTEL & FEED';
+      this.el.marketWinSub.textContent = `Deck: ${me.deck.length} • Discard: ${me.discard.length} • Upgrades: ${me.upgrades.size}`;
+
+      const statsBox = document.createElement('div');
+      statsBox.className = 'market-discount-pill';
+      statsBox.textContent = `YOU: Home ${vic.homeControlled}/${vic.homeRequired} • Mid R${game.board.preset.midRows[0] + 1}:${vic.midRowATiles}/${vic.majorityThreshold} R${game.board.preset.midRows[1] + 1}:${vic.midRowBTiles}/${vic.majorityThreshold} • Breach ${vic.enemyBackTiles}/${vic.majorityThreshold}`;
+      body.appendChild(statsBox);
+
+      const oppBox = document.createElement('div');
+      oppBox.className = 'intel-summary-line';
+      oppBox.textContent = `${opp.name}: Home ${oppVic.homeControlled}/${oppVic.homeRequired} • Tiles ${oppVic.totalTiles} • Hand ${opp.hand.length} • Shields ${opp.shields.length}`;
+      body.appendChild(oppBox);
+
+      const modWrap = document.createElement('div');
+      modWrap.className = 'installed-upgrades-row';
+      if (me.upgrades.size === 0) {
+        modWrap.innerHTML = '<span class="empty-hint">No permanent upgrades forged yet (Hold a Pistol!)</span>';
+      } else {
+        for (const key of me.upgrades) {
+          const up = UPGRADE_CARDS[key];
+          if (!up) continue;
+          const chip = document.createElement('span');
+          chip.className = 'upgrade-chip';
+          chip.textContent = `⚡ ${up.name}`;
+          modWrap.appendChild(chip);
+        }
+      }
+      body.appendChild(modWrap);
+
+      const feed = document.createElement('div');
+      feed.className = 'combat-log-list mobile-feed-list';
+      for (const entry of game.log.slice(-16).reverse()) {
+        const div = document.createElement('div');
+        div.className = `log-line tone-${entry.tone}`;
+        div.textContent = `[T${entry.turn}] ${entry.text}`;
+        feed.appendChild(div);
+      }
+      body.appendChild(feed);
+      return;
+    }
 
     if (tab === 'trading') {
       const cost = game.markets.getTradingPostCost(game.board, me);

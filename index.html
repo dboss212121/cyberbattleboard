@@ -2,7 +2,9 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#03131c" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
   <title>CyberBattleBoard — Holographic Territory & Cyber-Card Strategy</title>
   <meta
     name="description"
@@ -116,6 +118,8 @@
         </div>
       </div>
     </div>
+    <!-- Auto-fading speech bubble when Comms is collapsed (great for mobile!) -->
+    <div class="comms-toast glass-panel hidden" id="comms-toast" aria-live="polite"></div>
   </aside>
 
   <!-- Floating Top-Right Corner Dock: Markets & Upgrade Forge Launcher + Expandable Overlay -->
@@ -136,6 +140,10 @@
         <span class="tab-label">FORGE</span>
         <span class="tab-badge" id="badge-upgrade-ready">KEY</span>
       </button>
+      <button class="market-tab-btn glass-panel mobile-only-tab" id="tab-intel" type="button" title="Modules, Deck & Combat Log">
+        <span class="tab-glyph">📋</span>
+        <span class="tab-badge" id="badge-mobile-deck">52</span>
+      </button>
     </div>
 
     <!-- Expandable Translucent Glass Overlay Window for Active Market Tab -->
@@ -150,6 +158,18 @@
       <div class="market-win-body" id="market-win-body"></div>
     </section>
   </aside>
+
+  <!-- Floating Sector Jump & Zoom Camera Pill (Mobile-first 50x50 navigation!) -->
+  <nav class="camera-bar glass-panel" id="mobile-cam-bar" aria-label="Board Camera & Sector Jump">
+    <button class="cam-btn" id="cam-home" data-zone="home" type="button" title="Zoom to Your Home Sector">🏠<span>HOME</span></button>
+    <button class="cam-btn" id="cam-mid" data-zone="mid" type="button" title="Zoom to Midline Rows 25-26">◈<span>MID</span></button>
+    <button class="cam-btn" id="cam-enemy" data-zone="enemy" type="button" title="Zoom to Enemy Backline">🎯<span>ENEMY</span></button>
+    <button class="cam-btn is-active" id="cam-all" data-zone="all" type="button" title="Full 100% Grid View">⊞<span>ALL</span></button>
+    <span class="cam-sep"></span>
+    <button class="cam-btn cam-zoom-btn" id="cam-zoom-out" type="button" title="Zoom Out">−</button>
+    <span class="cam-zoom-readout" id="cam-zoom-readout">1.0×</span>
+    <button class="cam-btn cam-zoom-btn" id="cam-zoom-in" type="button" title="Zoom In">+</button>
+  </nav>
 
   <!-- Floating Bottom-Left Corner Dock: Installed Upgrades & Combat Telemetry Log (Collapsible) -->
   <aside class="corner-dock dock-bottom-left" id="dock-log">
@@ -194,8 +214,21 @@
     </div>
   </aside>
 
-  <!-- Floating Bottom-Center Dock: Contextual Action Bar + Shield Reserve + 3D Fanned Hand -->
+  <!-- Floating Bottom-Center Dock: Precision Touch Aim + Context Bar + Shield Reserve + 3D Hand -->
   <section class="hand-dock" id="hand-dock" aria-label="Your Tactical Hand">
+    <!-- Precision Touch Aim Bar (Appears automatically when touch-locking a target on the grid!) -->
+    <div class="touch-aim-bar glass-panel hidden" id="touch-aim-bar" aria-label="Precision Touch Aim Controls">
+      <div class="nudge-pad" role="group" aria-label="1-tile precision nudge">
+        <button class="nudge-btn" data-nudge="0,-1" type="button" title="Nudge Left">◄</button>
+        <button class="nudge-btn" data-nudge="-1,0" type="button" title="Nudge Up">▲</button>
+        <button class="nudge-btn" data-nudge="1,0" type="button" title="Nudge Down">▼</button>
+        <button class="nudge-btn" data-nudge="0,1" type="button" title="Nudge Right">►</button>
+      </div>
+      <button class="btn btn-outline btn-sm hidden" id="btn-aim-rotate" type="button" title="Rotate Pattern">↻</button>
+      <button class="btn btn-teal btn-sm" id="btn-aim-deploy" type="button">✓ DEPLOY</button>
+      <button class="btn btn-ghost btn-sm" id="btn-aim-cancel" type="button" title="Cancel Aim">✕</button>
+    </div>
+
     <!-- Floating Contextual Action Pill -->
     <div class="context-bar glass-panel" id="context-bar">
       <span class="context-status" id="context-status">Select a card from your hand to deploy</span>
@@ -398,8 +431,11 @@
       </section>
 
       <section class="rules-section">
-        <h3>Controls</h3>
-        <p><strong>Left-Click</strong> tile to deploy • <strong>R</strong> to rotate pattern • <strong>Scroll Wheel</strong> to zoom • <strong>Right-Drag / Shift-Drag</strong> to pan • <strong>Esc</strong> to cancel selection.</p>
+        <h3>Controls (Desktop &amp; Mobile)</h3>
+        <ul class="codex-list">
+          <li><strong>Desktop:</strong> Left-click tile to deploy • <strong>R</strong> to rotate • Scroll to zoom • Right-drag / Shift-drag to pan • <strong>Esc</strong> to cancel.</li>
+          <li><strong>Mobile / Touch:</strong> <strong>Pinch</strong> with 2 fingers to zoom up to 5.5× • <strong>Drag</strong> to pan • <strong>Double-tap</strong> to quick-zoom • Use <strong>HOME / MID / ENEMY / ALL</strong> pills to jump across the 50×50 grid • Select a Flip card &amp; <strong>tap/drag</strong> to aim with the circular <strong>Magnifier Loupe</strong>, fine-tune with <strong>◄▲▼►</strong>, then tap <strong>✓ DEPLOY</strong>!</li>
+        </ul>
       </section>
     </div>
   </aside>
