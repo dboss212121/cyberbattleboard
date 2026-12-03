@@ -8,6 +8,7 @@ import { CyberBattleGame } from './core/game.js';
 import { computeFlipOnTouchBonus, validateFlipPlacement } from './engine/rules.js';
 import { aiChooseRapidUplinkDiscard, aiChooseShieldReaction, aiPlanAction } from './ai/ai.js';
 import { AI_PERSONALITIES, pickCommanderLine } from './ai/personalities.js';
+import { PeerBattleClient } from './network/network.js';
 import { TacticalBoardRenderer } from './ui/canvasRenderer.js';
 import { HudController } from './ui/hud.js';
 import { flyCard, getRelativeRect, wait } from './ui/animator.js';
@@ -18,6 +19,18 @@ class CyberBattleApp {
     this.game = null;
     this.fxLayer = document.getElementById('fx-layer');
     this.hud = new HudController();
+    this.net = new PeerBattleClient();
+    this.p2pRole = null; // null | 'host' | 'guest'
+    this.localSide = PLAYER.P2;
+    this._touchTipTimer = null;
+
+    let savedHints = true;
+    try {
+      const stored = localStorage.getItem('cbb_hints');
+      if (stored !== null) savedHints = stored !== '0';
+    } catch {
+      // ignore
+    }
 
     this.lobbyConfig = {
       mode: 'ai',
@@ -36,6 +49,7 @@ class CyberBattleApp {
       sacrificeUids: [],
       hoveredTile: null,
       lockedTile: null, // Touch/mobile precision target lock
+      hintsEnabled: savedHints,
       busy: false,
     };
 
@@ -46,7 +60,10 @@ class CyberBattleApp {
       onZoomChange: (zoom) => this.hud.updateZoomReadout(zoom),
     });
 
+    this._bindNetworkEvents();
     this._bindGlobalControls();
+    this._syncHintsButton();
+    this._checkInviteUrlParam();
     this._startPreviewBackgroundGame();
   }
 
@@ -69,6 +86,9 @@ class CyberBattleApp {
 
   _getViewPlayerId() {
     if (!this.game) return PLAYER.P2;
+    if (this.game.mode === 'p2p') {
+      return this.localSide;
+    }
     if (this.game.mode === 'hotseat') {
       return this.game.phase === PHASE.SHIELD_REACTION && this.game.pendingAction
         ? this.game.pendingAction.defenderId
@@ -77,8 +97,55 @@ class CyberBattleApp {
     return this.game.humanSide;
   }
 
+  _isP2PGuest() {
+    return this.game?.mode === 'p2p' && this.p2pRole === 'guest';
+  }
+
+  _isP2PHost() {
+    return this.game?.mode === 'p2p' && this.p2pRole === 'host';
+  }
+
   _isMobileViewport() {
     return window.innerWidth <= 820 || window.matchMedia('(pointer: coarse)').matches;
+  }
+
+  _syncHintsButton() {
+    const btn = document.getElementById('btn-hints');
+    if (!btn) return;
+    btn.classList.toggle('is-active', this.uiState.hintsEnabled);
+    btn.setAttribute('aria-pressed', String(this.uiState.hintsEnabled));
+    btn.title = this.uiState.hintsEnabled
+      ? 'On-Board Hover Hints: ON (Click to hide for Advanced Mode)'
+      : 'On-Board Hover Hints: OFF (Click to show Landmark & Zone tips)';
+    if (!this.uiState.hintsEnabled) {
+      const tip = document.getElementById('board-tooltip');
+      if (tip) tip.classList.add('hidden');
+    }
+  }
+
+  _checkInviteUrlParam() {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const joinCode = params.get('join');
+      if (joinCode) {
+        const input = document.getElementById('input-room-code');
+        if (input) input.value = joinCode.toUpperCase().slice(0, 6);
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  _showLobbyError(msg) {
+    const el = document.getElementById('lobby-error');
+    if (!el) return;
+    if (!msg) {
+      el.classList.add('hidden');
+      el.textContent = '';
+    } else {
+      el.textContent = msg;
+      el.classList.remove('hidden');
+    }
   }
 
   _bindGlobalControls() {
@@ -118,14 +185,43 @@ class CyberBattleApp {
       });
     });
 
-    document.getElementById('btn-launch-game').addEventListener('click', () => this.launchMatch());
-    document.getElementById('btn-rematch').addEventListener('click', () => this.launchMatch());
+    document.getElementById('btn-launch-game').addEventListener('click', () => {
+      this._cancelP2P();
+      this.launchMatch();
+    });
+    document.getElementById('btn-rematch').addEventListener('click', () => {
+      if (this._isP2PHost()) {
+        this._startP2PHostMatch(this._lastGuestName || 'OPPONENT');
+      } else if (!this._isP2PGuest()) {
+        this.launchMatch();
+      }
+    });
     document.getElementById('btn-victory-lobby').addEventListener('click', () => {
+      this._cancelP2P();
       this.hud.el.victoryModal.classList.add('hidden');
       this.hud.el.lobbyModal.classList.remove('hidden');
     });
 
+    // Online P2P Host / Join Controls (Forty-Five PeerJS Flow)
+    document.getElementById('btn-host-room').addEventListener('click', () => this._hostOnlineRoom());
+    document.getElementById('btn-join-room').addEventListener('click', () => this._joinOnlineRoom());
+    document.getElementById('btn-cancel-host').addEventListener('click', () => this._cancelP2P());
+    document.getElementById('btn-copy-link').addEventListener('click', () => this._copyInviteLink());
+
     // Top HUD icon buttons
+    const hintsBtn = document.getElementById('btn-hints');
+    if (hintsBtn) {
+      hintsBtn.addEventListener('click', () => {
+        this.uiState.hintsEnabled = !this.uiState.hintsEnabled;
+        try {
+          localStorage.setItem('cbb_hints', this.uiState.hintsEnabled ? '1' : '0');
+        } catch {
+          // ignore
+        }
+        this._syncHintsButton();
+        sound.playCardSelect();
+      });
+    }
     document.getElementById('btn-reset-zoom').addEventListener('click', () => {
       this.renderer.resetView();
       this.hud.updateZoomReadout(1, 'all');
@@ -354,8 +450,23 @@ class CyberBattleApp {
 
   _handleHoverTile(tile) {
     this.uiState.hoveredTile = tile;
-    this.hud.renderTileScanner(this.game, tile);
-    this._updateBoardPreview();
+    if (!tile?.sameTile) {
+      this.hud.renderTileScanner(this.game, tile);
+      this._updateBoardPreview();
+    }
+    this.hud.renderBoardTooltip(
+      this.game,
+      tile,
+      this._getViewPlayerId(),
+      this.uiState.hintsEnabled
+    );
+    if (tile?.fromTouch) {
+      clearTimeout(this._touchTipTimer);
+      this._touchTipTimer = setTimeout(() => {
+        const tip = document.getElementById('board-tooltip');
+        if (tip) tip.classList.add('hidden');
+      }, 3800);
+    }
   }
 
   _handleTouchAim(tile, { isDoubleTap = false, isDragging = false } = {}) {
@@ -507,6 +618,12 @@ class CyberBattleApp {
       arcLift: 42,
     });
 
+    if (this._isP2PGuest()) {
+      this.net.send({ type: 'guest_intent', intent: { action: 'flip', cardUid: card.uid, row: r, col: c, rotation: rot } });
+      this._syncUI();
+      return;
+    }
+
     const res = this.game.playFlipCard(card.uid, r, c, rot);
     if (!res.ok) {
       sound.playError();
@@ -531,8 +648,16 @@ class CyberBattleApp {
     // Rapid Uplink Discard phase
     if (this.game.phase === PHASE.RAPID_UPLINK_DISCARD) {
       sound.playCardSelect();
+      if (this._isP2PGuest()) {
+        this.uiState.busy = true;
+        this.net.send({ type: 'guest_intent', intent: { action: 'rapid_uplink_discard', cardUid: card.uid } });
+        return;
+      }
       const res = this.game.resolveRapidUplinkDiscard(card.uid);
-      if (res.ok) this._syncUI();
+      if (res.ok) {
+        if (this._isP2PHost()) this._broadcastP2PState(res.events || []);
+        this._syncUI();
+      }
       return;
     }
 
@@ -599,10 +724,17 @@ class CyberBattleApp {
 
     if (this.uiState.mode === 'trade' && this.uiState.pendingMarketOffer) {
       this.uiState.busy = true;
-      const res = this.game.buyTradingPost(
-        this.uiState.pendingMarketOffer.uid,
-        this.uiState.sacrificeUids
-      );
+      const offerUid = this.uiState.pendingMarketOffer.uid;
+      const sacUids = [...this.uiState.sacrificeUids];
+      if (this._isP2PGuest()) {
+        sound.playMarket();
+        this._clearSelection();
+        this.uiState.openMarketTab = null;
+        this.net.send({ type: 'guest_intent', intent: { action: 'trade', offerUid, sacrificeUids: sacUids } });
+        this._syncUI();
+        return;
+      }
+      const res = this.game.buyTradingPost(offerUid, sacUids);
       if (!res.ok) {
         sound.playError();
         this.uiState.busy = false;
@@ -617,10 +749,17 @@ class CyberBattleApp {
 
     if (this.uiState.mode === 'buy_shield' && this.uiState.pendingMarketOffer) {
       this.uiState.busy = true;
-      const res = this.game.buyShield(
-        this.uiState.pendingMarketOffer.uid,
-        this.uiState.sacrificeUids
-      );
+      const shieldUid = this.uiState.pendingMarketOffer.uid;
+      const sacUids = [...this.uiState.sacrificeUids];
+      if (this._isP2PGuest()) {
+        sound.playShield('minimize');
+        this._clearSelection();
+        this.uiState.openMarketTab = null;
+        this.net.send({ type: 'guest_intent', intent: { action: 'buy_shield', shieldUid, sacrificeUids: sacUids } });
+        this._syncUI();
+        return;
+      }
+      const res = this.game.buyShield(shieldUid, sacUids);
       if (!res.ok) {
         sound.playError();
         this.uiState.busy = false;
@@ -633,6 +772,7 @@ class CyberBattleApp {
         await this._processActionResult(res);
       } else {
         // Free action via Shield Accelerator! Stay on player's turn!
+        if (this._isP2PHost()) this._broadcastP2PState(res.events || []);
         this.uiState.busy = false;
         this._syncUI();
       }
@@ -670,6 +810,12 @@ class CyberBattleApp {
       arcLift: 36,
     });
 
+    if (this._isP2PGuest()) {
+      this.net.send({ type: 'guest_intent', intent: { action: 'tech', cardUid: card.uid } });
+      this._syncUI();
+      return;
+    }
+
     const res = this.game.playTechCard(card.uid);
     await this._processActionResult(res);
   }
@@ -677,6 +823,14 @@ class CyberBattleApp {
   async _handleForgeUpgrade(upgradeKey) {
     if (!this.game || this.uiState.busy) return;
     this.uiState.busy = true;
+    if (this._isP2PGuest()) {
+      sound.playUpgrade();
+      this._clearSelection();
+      this.uiState.openMarketTab = null;
+      this.net.send({ type: 'guest_intent', intent: { action: 'upgrade', upgradeKey } });
+      this._syncUI();
+      return;
+    }
     const res = this.game.purchaseUpgrade(upgradeKey);
     if (!res.ok) {
       sound.playError();
@@ -695,6 +849,12 @@ class CyberBattleApp {
     this.uiState.busy = true;
     this._clearSelection();
     this.uiState.openMarketTab = null;
+    if (this._isP2PGuest()) {
+      sound.playCardDraw();
+      this.net.send({ type: 'guest_intent', intent: { action: 'pass' } });
+      this._syncUI();
+      return;
+    }
     const res = this.game.passAndRecharge();
     sound.playCardDraw();
     await this._processActionResult(res);
@@ -708,6 +868,11 @@ class CyberBattleApp {
     if (!this.game || this.game.phase !== PHASE.SHIELD_REACTION) return;
     this.uiState.busy = true;
     this.renderer.setThreatHighlight(null);
+    if (this._isP2PGuest()) {
+      this.net.send({ type: 'guest_intent', intent: { action: 'shield_reaction', shieldUid } });
+      this._syncUI();
+      return;
+    }
     const res = this.game.resolveShieldReaction(shieldUid);
     if (!res.ok) {
       this.uiState.busy = false;
@@ -729,6 +894,10 @@ class CyberBattleApp {
         });
       }
 
+      if (this._isP2PHost()) {
+        this._broadcastP2PState(res.events || []);
+      }
+
       if (defender.isAI) {
         this._syncUI();
         await wait(520);
@@ -738,7 +907,7 @@ class CyberBattleApp {
         await this._processActionResult(sRes);
         return;
       } else {
-        // Human defender gets the dramatic interactive Shield Intercept banner!
+        // Human defender (or P2P remote player) gets the interactive Shield Intercept window!
         sound.playTech();
         this.uiState.busy = false;
         this._syncUI();
@@ -746,36 +915,56 @@ class CyberBattleApp {
       }
     }
 
-    // 2. Play VFX & Audio & AI Personality Reactions for all resolved events
+    // 2. Broadcast authoritative snapshot + events if P2P Host
+    if (this._isP2PHost()) {
+      this._broadcastP2PState(res.events || []);
+    }
+
+    // 3. Play VFX & Audio & AI Personality Reactions for all resolved events
     await this._playEvents(res.events || []);
 
     this._syncUI();
 
-    // 3. Check Game Over
+    // 4. Check Game Over
     if (this.game.phase === PHASE.GAME_OVER) {
-      const viewId = this._getViewPlayerId();
-      const humanWon = this.game.winner === viewId;
-      sound.playVictory(humanWon);
-      const quip =
-        this.game.mode === 'ai'
-          ? pickCommanderLine(this.lobbyConfig.aiPersonalityId, humanWon ? 'aiLose' : 'aiWin')
-          : '';
-      if (quip) this.hud.speakCommander(quip);
-      await wait(650);
-      this.hud.showVictoryModal(this.game, viewId, quip);
-      this.uiState.busy = false;
+      this._showEndScreen();
       return;
     }
 
-    // 4. Advance into the next player's turn!
+    // 5. Advance into the next player's turn (or continue AI turn after Quick-Cast Free Tech!)
     const turnChanged = (res.events || []).some((e) => e.type === 'turn_changed');
     if (turnChanged) {
       await wait(320);
       await this._beginNextTurn();
     } else {
-      this.uiState.busy = false;
-      this._syncUI();
+      const active = this.game.getActivePlayer();
+      if (active.isAI && this.game.phase === PHASE.ACTION) {
+        await wait(420);
+        await this._runAITurn(active);
+      } else {
+        this.uiState.busy = false;
+        this._syncUI();
+      }
     }
+  }
+
+  _showEndScreen() {
+    const viewId = this._getViewPlayerId();
+    const humanWon = this.game.winner === viewId;
+    sound.playVictory(humanWon);
+    const quip =
+      this.game.mode === 'ai'
+        ? pickCommanderLine(this.lobbyConfig.aiPersonalityId, humanWon ? 'aiLose' : 'aiWin')
+        : '';
+    if (quip) this.hud.speakCommander(quip);
+    const rematchBtn = document.getElementById('btn-rematch');
+    const waitMsg = document.getElementById('victory-wait');
+    if (rematchBtn) rematchBtn.classList.toggle('hidden', this._isP2PGuest());
+    if (waitMsg) waitMsg.classList.toggle('hidden', !this._isP2PGuest());
+    setTimeout(() => {
+      this.hud.showVictoryModal(this.game, viewId, quip);
+    }, 550);
+    this.uiState.busy = false;
   }
 
   async _playEvents(events) {
@@ -894,11 +1083,14 @@ class CyberBattleApp {
     }
 
     const begin = this.game.beginTurn();
+    if (this._isP2PHost()) {
+      this._broadcastP2PState(begin.events || []);
+    }
     await this._playEvents(begin.events);
 
-    // Animate 3D card flying from Deck (or Mobile Intel tab) to Human Hand on draw!
+    // Animate 3D card flying from Deck (or Mobile Intel tab) to Local Human Hand on draw!
     const drawEv = begin.events.find((e) => e.type === 'draw');
-    if (drawEv && drawEv.cards.length > 0 && !active.isAI) {
+    if (drawEv && drawEv.cards.length > 0 && !active.isAI && active.id === this._getViewPlayerId()) {
       const deckRect = getRelativeRect(this.hud.el.deckStack, this.fxLayer);
       const fromRect =
         deckRect.width > 4
@@ -923,10 +1115,7 @@ class CyberBattleApp {
     this._syncUI();
 
     if (this.game.phase === PHASE.GAME_OVER) {
-      const viewId = this._getViewPlayerId();
-      sound.playVictory(this.game.winner === viewId);
-      this.hud.showVictoryModal(this.game, viewId, '');
-      this.uiState.busy = false;
+      this._showEndScreen();
       return;
     }
 
@@ -1030,6 +1219,280 @@ class CyberBattleApp {
 
     const res = this.game.passAndRecharge();
     await this._processActionResult(res);
+  }
+
+  /* ========================================================================
+     PeerJS Online P2P Multiplayer (Forty-Five Style Room Codes & Invite Links)
+     ======================================================================== */
+
+  _bindNetworkEvents() {
+    this.net.on('onReady', (code) => {
+      this._showLobbyError('');
+      const waiting = document.getElementById('host-waiting');
+      const codeEl = document.getElementById('waiting-code');
+      if (codeEl) codeEl.textContent = code;
+      if (waiting) waiting.classList.remove('hidden');
+      sound.playCardSelect();
+    });
+
+    this.net.on('onConnected', () => {
+      this._showLobbyError('');
+      if (this.p2pRole === 'guest') {
+        const guestName = document.getElementById('input-player-name').value.trim() || 'GUEST-02';
+        this.net.send({ type: 'hello', name: guestName });
+      }
+    });
+
+    this.net.on('onMessage', async (msg) => {
+      if (!msg || !msg.type) return;
+
+      if (this.p2pRole === 'host') {
+        if (msg.type === 'hello') {
+          this._lastGuestName = String(msg.name || 'OPPONENT').slice(0, 18);
+          await this._startP2PHostMatch(this._lastGuestName);
+        } else if (msg.type === 'guest_intent') {
+          await this._handleHostReceiveIntent(msg.intent);
+        }
+      } else if (this.p2pRole === 'guest') {
+        if (msg.type === 'start_match') {
+          this._startP2PGuestMatch(msg);
+        } else if (msg.type === 'state_sync') {
+          await this._handleGuestSync(msg);
+        }
+      }
+    });
+
+    this.net.on('onDisconnected', () => {
+      if (this.p2pRole) {
+        this.hud.speakCommander('Peer connection lost. Opponent disconnected from the grid.');
+        this._showLobbyError('Opponent disconnected from the online room.');
+        this.p2pRole = null;
+        this.uiState.busy = false;
+      }
+    });
+
+    this.net.on('onError', (errMsg) => {
+      this._showLobbyError(errMsg || 'Online connection failed.');
+      const waiting = document.getElementById('host-waiting');
+      if (waiting) waiting.classList.add('hidden');
+      this.p2pRole = null;
+    });
+  }
+
+  _hostOnlineRoom() {
+    this._showLobbyError('');
+    try {
+      this.p2pRole = 'host';
+      this.net.hostRoom();
+    } catch (err) {
+      this.p2pRole = null;
+      this._showLobbyError(err.message || 'Could not initialize PeerJS host.');
+    }
+  }
+
+  _joinOnlineRoom() {
+    this._showLobbyError('');
+    const codeInput = document.getElementById('input-room-code');
+    const code = codeInput ? codeInput.value.trim().toUpperCase() : '';
+    if (code.length < 4) {
+      this._showLobbyError('Enter the 5-character Room Code from your friend.');
+      return;
+    }
+    try {
+      this.p2pRole = 'guest';
+      this._showLobbyError(`Connecting to room ${code}…`);
+      this.net.joinRoom(code);
+    } catch (err) {
+      this.p2pRole = null;
+      this._showLobbyError(err.message || 'Could not join room.');
+    }
+  }
+
+  async _copyInviteLink() {
+    const code = this.net.roomCode;
+    if (!code) return;
+    const url = `${window.location.origin}${window.location.pathname}?join=${code}`;
+    try {
+      await navigator.clipboard.writeText(url);
+      const btn = document.getElementById('btn-copy-link');
+      if (btn) {
+        const orig = btn.textContent;
+        btn.textContent = '✓ Link Copied!';
+        setTimeout(() => {
+          btn.textContent = orig;
+        }, 1800);
+      }
+    } catch {
+      this._showLobbyError(`Share this URL: ${url}`);
+    }
+  }
+
+  _cancelP2P() {
+    this.net.destroy();
+    this.p2pRole = null;
+    const waiting = document.getElementById('host-waiting');
+    if (waiting) waiting.classList.add('hidden');
+    this._showLobbyError('');
+  }
+
+  async _startP2PHostMatch(guestName) {
+    const hostName = document.getElementById('input-player-name').value.trim() || 'HOST-01';
+    const hostSide = this.lobbyConfig.humanSide;
+    const guestSide = opponentOf(hostSide);
+    this.localSide = hostSide;
+
+    this.game = new CyberBattleGame({
+      presetId: this.lobbyConfig.presetId,
+      mode: 'p2p',
+      humanSide: hostSide,
+      humanName: hostName,
+      opponentName: guestName,
+    });
+
+    this._clearSelection();
+    this.uiState.openMarketTab = null;
+    this.uiState.busy = false;
+
+    this.renderer.setGame(this.game, { flipVertical: hostSide === PLAYER.P1 });
+    this.hud.updateZoomReadout(1, 'all');
+    if (window.innerWidth <= 820) this.hud.setCommsCollapsed(true);
+
+    document.getElementById('host-waiting')?.classList.add('hidden');
+    this.hud.el.lobbyModal.classList.add('hidden');
+    this.hud.el.victoryModal.classList.add('hidden');
+    this.hud.el.hotseatCurtain.classList.add('hidden');
+
+    // Begin Turn 1 on Host and push initial authoritative match state to Guest
+    const begin = this.game.beginTurn();
+    this.net.send({
+      type: 'start_match',
+      guestSide,
+      presetId: this.lobbyConfig.presetId,
+      snapshot: this.game.exportSnapshot(),
+      events: begin.events || [],
+    });
+
+    this.hud.configureCommanderHeader(this.game, this.localSide);
+    this.hud.speakCommander(`P2P Uplink live vs ${guestName}! Room ${this.net.roomCode}`);
+    this._syncUI();
+  }
+
+  _startP2PGuestMatch(msg) {
+    this.localSide = msg.guestSide;
+    this.game = new CyberBattleGame({
+      presetId: msg.presetId || 'classic',
+      mode: 'p2p',
+      humanSide: this.localSide,
+    });
+    this.game.importSnapshot(msg.snapshot);
+
+    this._clearSelection();
+    this.uiState.openMarketTab = null;
+    this.uiState.busy = false;
+
+    this.renderer.setGame(this.game, { flipVertical: this.localSide === PLAYER.P1 });
+    this.hud.updateZoomReadout(1, 'all');
+    if (window.innerWidth <= 820) this.hud.setCommsCollapsed(true);
+
+    this.hud.el.lobbyModal.classList.add('hidden');
+    this.hud.el.victoryModal.classList.add('hidden');
+    this.hud.el.hotseatCurtain.classList.add('hidden');
+    this._showLobbyError('');
+
+    const opp = this.game.getOpponent(this.localSide);
+    this.hud.configureCommanderHeader(this.game, this.localSide);
+    this.hud.speakCommander(`Connected P2P vs ${opp.name}! Your faction: ${this.game.players[this.localSide].meta.colorName}.`);
+    this._syncUI();
+  }
+
+  _broadcastP2PState(events = []) {
+    if (!this._isP2PHost() || !this.net.isConnected()) return;
+    this.net.send({
+      type: 'state_sync',
+      snapshot: this.game.exportSnapshot(),
+      events,
+    });
+  }
+
+  async _handleHostReceiveIntent(intent) {
+    if (!this.game || !intent) return;
+    const guestSide = opponentOf(this.localSide);
+
+    // Validate authority: Guest may only act on their turn OR during their own Shield Intercept!
+    if (intent.action === 'shield_reaction') {
+      if (this.game.phase !== PHASE.SHIELD_REACTION || this.game.pendingAction?.defenderId !== guestSide) {
+        return;
+      }
+      this.renderer.setThreatHighlight(null);
+      const res = this.game.resolveShieldReaction(intent.shieldUid || null);
+      if (res.ok) await this._processActionResult(res);
+      return;
+    }
+
+    if (this.game.activePlayerId !== guestSide) return;
+
+    if (intent.action === 'rapid_uplink_discard') {
+      const res = this.game.resolveRapidUplinkDiscard(intent.cardUid);
+      if (res.ok) {
+        this._broadcastP2PState(res.events || []);
+        this._syncUI();
+      }
+      return;
+    }
+
+    let res = null;
+    if (intent.action === 'flip') {
+      res = this.game.playFlipCard(intent.cardUid, intent.row, intent.col, intent.rotation);
+    } else if (intent.action === 'tech') {
+      res = this.game.playTechCard(intent.cardUid);
+    } else if (intent.action === 'trade') {
+      res = this.game.buyTradingPost(intent.offerUid, intent.sacrificeUids);
+    } else if (intent.action === 'buy_shield') {
+      res = this.game.buyShield(intent.shieldUid, intent.sacrificeUids);
+      if (res.ok && !res.consumesAction) {
+        this._broadcastP2PState(res.events || []);
+        this._syncUI();
+        return;
+      }
+    } else if (intent.action === 'upgrade') {
+      res = this.game.purchaseUpgrade(intent.upgradeKey);
+    } else if (intent.action === 'pass') {
+      res = this.game.passAndRecharge();
+    }
+
+    if (res && res.ok) {
+      await this._processActionResult(res);
+    }
+  }
+
+  async _handleGuestSync(msg) {
+    if (!this.game || !msg.snapshot) return;
+    this.game.importSnapshot(msg.snapshot);
+
+    if (this.game.phase === PHASE.SHIELD_REACTION && this.game.pendingAction) {
+      if (this.game.pendingAction.type === 'flip') {
+        this.renderer.setThreatHighlight({
+          cells: this.game.pendingAction.cells,
+          attackerId: this.game.pendingAction.attackerId,
+        });
+      }
+      if (this.game.pendingAction.defenderId === this.localSide) {
+        sound.playTech();
+      }
+    } else {
+      this.renderer.setThreatHighlight(null);
+    }
+
+    if (msg.events?.length) {
+      await this._playEvents(msg.events);
+    }
+
+    this.uiState.busy = false;
+    this._syncUI();
+
+    if (this.game.phase === PHASE.GAME_OVER) {
+      this._showEndScreen();
+    }
   }
 }
 

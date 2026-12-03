@@ -233,4 +233,21 @@ export class Board {
     }
     return { row: r, p1, p2, neutral: this.size - p1 - p2 };
   }
+
+  serialize() {
+    return {
+      presetId: this.presetId,
+      owner: Array.from(this.owner),
+      fortified: Array.from(this.fortified),
+      relayCooldowns: Array.from(this.relayCooldowns.entries()),
+      virusSeeds: this.virusSeeds.map((s) => ({ ...s })),
+    };
+  }
+
+  hydrate(data) {
+    if (data.owner) this.owner.set(data.owner);
+    if (data.fortified) this.fortified.set(data.fortified);
+    this.relayCooldowns = new Map(data.relayCooldowns || []);
+    this.virusSeeds = (data.virusSeeds || []).map((s) => ({ ...s }));
+  }
 }

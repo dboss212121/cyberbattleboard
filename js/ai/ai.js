@@ -192,12 +192,12 @@ export function aiPlanAction(game, player) {
     }
   }
 
-  // 2. Evaluate Tech Cards in hand
+  // 2. Evaluate Tech Cards in hand (Quick-Cast freeAction cards combo BEFORE board attack!)
   const techCards = player.hand.filter((c) => c.category === CARD_CATEGORY.TECH);
   for (const card of techCards) {
     let score = 0;
     if (card.effect === 'skip_action') {
-      score = enemy.freezeImmune ? 5 : 62 * w.techDesire;
+      score = enemy.freezeImmune ? 5 : 68 * w.techDesire;
     } else if (card.effect === 'steal_card') {
       score = enemy.hand.length > 0 ? 52 * w.techDesire : 2;
     } else if (card.effect === 'force_discard') {
@@ -205,9 +205,12 @@ export function aiPlanAction(game, player) {
     } else if (card.effect === 'skip_draw') {
       score = 44 * w.techDesire;
     } else if (card.effect === 'shield_breaker') {
-      score = enemy.shields.length > 0 ? 56 * w.techDesire : 16;
+      score = enemy.shields.length > 0 ? 64 * w.techDesire : 16;
     } else if (card.effect === 'reveal_hand') {
-      score = enemy.handRevealedTurns > 0 ? 18 : 34 * w.techDesire;
+      score = enemy.handRevealedTurns > 0 ? 12 : 34 * w.techDesire;
+    }
+    if (card.freeAction && !player.usedFreeTechThisTurn && score >= 28) {
+      score += 55; // Fire free bonus Tech first, then still attack on the board!
     }
     candidates.push({ type: 'tech', cardUid: card.uid, score });
   }

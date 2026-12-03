@@ -110,6 +110,7 @@ function renderCardCenter(card) {
 
   if (card.category === CARD_CATEGORY.TECH) {
     const path = TECH_GLYPHS[card.effect] || CATEGORY_ICONS[CARD_CATEGORY.TECH];
+    const metaLabel = card.freeAction ? '⚡ FREE ACTION' : 'ELITE LOCK';
     return `
       <div class="card-center">
         <div class="holo-frame holo-frame-tech">
@@ -119,7 +120,7 @@ function renderCardCenter(card) {
             </svg>
           </div>
           <div class="holo-card-name">${card.name}</div>
-          <div class="holo-card-meta">TECH DISRUPT</div>
+          <div class="holo-card-meta">${metaLabel}</div>
         </div>
       </div>
     `;

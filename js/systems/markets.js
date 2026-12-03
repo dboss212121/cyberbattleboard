@@ -126,4 +126,16 @@ export class MarketSystem {
       consumesAction: !freeAction,
     };
   }
+
+  serialize() {
+    return {
+      tradingPostOffers: this.tradingPostOffers,
+      shieldDraftOptions: this.shieldDraftOptions,
+    };
+  }
+
+  hydrate(data) {
+    this.tradingPostOffers = data.tradingPostOffers || [];
+    this.shieldDraftOptions = data.shieldDraftOptions || [];
+  }
 }

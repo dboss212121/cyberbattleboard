@@ -2010,6 +2010,197 @@ body::before {
   border-color: rgba(255, 92, 130, 0.65);
 }
 
+.hud-icon-btn.is-active {
+  background: rgba(20, 241, 217, 0.22);
+  border-color: var(--teal-bright);
+  box-shadow: 0 0 10px rgba(20, 241, 217, 0.4);
+}
+
+/* ==========================================================================
+   Floating Holographic Board Hover Tooltip (Toggleable via 💡 Hints)
+   ========================================================================== */
+
+.board-tooltip {
+  position: fixed;
+  z-index: 42;
+  width: 268px;
+  max-width: calc(100vw - 24px);
+  padding: 8px 11px;
+  border-radius: 12px;
+  pointer-events: none;
+  background: linear-gradient(155deg, rgba(6, 30, 40, 0.9) 0%, rgba(3, 14, 22, 0.94) 100%);
+  border: 1px solid rgba(46, 242, 224, 0.46);
+  box-shadow:
+    0 12px 30px rgba(0, 0, 0, 0.62),
+    0 0 18px rgba(20, 241, 217, 0.16);
+}
+
+.board-tooltip[data-accent='amber'] {
+  border-color: rgba(255, 209, 102, 0.58);
+}
+
+.board-tooltip[data-accent='purple'] {
+  border-color: rgba(192, 132, 252, 0.58);
+}
+
+.board-tooltip[data-accent='green'] {
+  border-color: rgba(130, 255, 117, 0.58);
+}
+
+.btip-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+
+.btip-title {
+  font-family: 'Orbitron', sans-serif;
+  font-size: 0.64rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--teal-bright);
+}
+
+.board-tooltip[data-accent='amber'] .btip-title {
+  color: var(--amber);
+}
+
+.board-tooltip[data-accent='purple'] .btip-title {
+  color: var(--purple-bright);
+}
+
+.board-tooltip[data-accent='green'] .btip-title {
+  color: #9eff95;
+}
+
+.btip-badge {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.56rem;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: var(--text-main);
+  white-space: nowrap;
+}
+
+.btip-body {
+  font-size: 0.7rem;
+  line-height: 1.38;
+  color: #d6faf7;
+}
+
+/* ==========================================================================
+   Lobby Online P2P Multiplayer Controls (Forty-Five PeerJS Style)
+   ========================================================================== */
+
+.lobby-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.lobby-divider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-family: 'Orbitron', sans-serif;
+  font-size: 0.58rem;
+  letter-spacing: 0.12em;
+  color: var(--text-muted);
+}
+
+.lobby-divider::before,
+.lobby-divider::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: rgba(46, 242, 224, 0.22);
+}
+
+.multiplayer-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 9px;
+}
+
+.join-group {
+  display: flex;
+  gap: 6px;
+}
+
+.code-input {
+  text-transform: uppercase;
+  letter-spacing: 0.16em;
+  font-weight: 700;
+  text-align: center;
+  padding: 8px 6px;
+}
+
+.host-waiting {
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: rgba(10, 56, 66, 0.42);
+  border: 1px solid rgba(46, 242, 224, 0.48);
+  text-align: center;
+}
+
+.waiting-code-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  margin-bottom: 4px;
+}
+
+.waiting-label {
+  font-family: 'Orbitron', sans-serif;
+  font-size: 0.62rem;
+  letter-spacing: 0.14em;
+  color: var(--text-muted);
+}
+
+.waiting-code {
+  font-family: 'Orbitron', sans-serif;
+  font-size: 1.35rem;
+  font-weight: 800;
+  letter-spacing: 0.22em;
+  color: var(--teal-bright);
+  text-shadow: 0 0 14px rgba(20, 241, 217, 0.55);
+}
+
+.waiting-hint {
+  margin: 0 0 10px;
+  font-size: 0.74rem;
+  color: var(--text-muted);
+}
+
+.waiting-actions {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+}
+
+.lobby-error {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgba(255, 92, 130, 0.16);
+  border: 1px solid rgba(255, 92, 130, 0.48);
+  color: #ffc2d1;
+  font-size: 0.76rem;
+  text-align: center;
+}
+
+.summary-wait {
+  margin: 10px 0 0;
+  font-size: 0.78rem;
+  color: var(--text-muted);
+}
+
 /* ==========================================================================
    Responsive Polish (Tablets & Mobile Phones)
    ========================================================================== */
@@ -2138,15 +2329,15 @@ body::before {
   }
 
   .hud-icon-controls {
-    padding-left: 4px;
-    gap: 3px;
+    padding-left: 3px;
+    gap: 2px;
     flex-shrink: 0;
   }
 
   .hud-icon-btn {
-    width: 24px;
-    height: 24px;
-    font-size: 0.7rem;
+    width: 22px;
+    height: 22px;
+    font-size: 0.66rem;
   }
 
   #btn-reset-zoom {
@@ -2433,7 +2624,8 @@ body::before {
   }
 
   .lobby-two-col,
-  .commander-grid {
+  .commander-grid,
+  .multiplayer-grid {
     grid-template-columns: 1fr;
   }
 

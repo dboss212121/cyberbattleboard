@@ -66,7 +66,7 @@ test('Placement rules enforce ADJACENT vs FREE vs ENEMY_ONLY and Neural Overcloc
   assert.equal(validateFlipPlacement(game.board, p2, spy, 25, 25, 0).valid, false);
   const spyValid = validateFlipPlacement(game.board, p2, spy, 0, 10, 0);
   assert.equal(spyValid.valid, true);
-  assert.equal(spyValid.cells.length, 32); // capped at spyMaxTiles
+  assert.equal(spyValid.cells.length, 20); // capped at balanced spyMaxTiles
 
   // Neural Overclock extends ADJACENT reach by +2
   const singleAdj = { ...createCardInstance('trident'), pattern: 'single' };
@@ -304,3 +304,43 @@ test('Full headless AI-vs-AI match runs smoothly for 40 turns with zero errors',
   const finalCounts = game.board.getTileCounts();
   assert.ok(finalCounts.p1 + finalCounts.p2 > 220, 'Substantial territory expansion occurred on 50x50 board');
 });
+
+test('Quick-Cast Yellow Tech cards grant a free bonus action (1/turn) without losing board placement', () => {
+  const game = new CyberBattleGame({ presetId: 'classic', humanSide: PLAYER.P2, rng: createSeededRng(77) });
+  game.beginTurn();
+  const p2 = game.players[PLAYER.P2];
+  const scan = createCardInstance('reveal_hand');
+  const purge = createCardInstance('force_discard');
+  p2.hand.push(scan, purge);
+
+  // 1st Quick-Cast Tech card does NOT end P2's turn!
+  const res1 = game.playTechCard(scan.uid);
+  assert.equal(res1.ok, true);
+  assert.equal(game.activePlayerId, PLAYER.P2, 'Still P2 turn after 1st Quick-Cast Tech!');
+  assert.equal(p2.usedFreeTechThisTurn, true);
+
+  // 2nd Tech card on the same turn consumes primary action and passes turn
+  const res2 = game.playTechCard(purge.uid);
+  assert.equal(res2.ok, true);
+  assert.equal(game.activePlayerId, PLAYER.P1, '2nd Tech card in same turn ends turn as primary action');
+});
+
+test('Authoritative P2P exportSnapshot / importSnapshot preserves complete board, hands, shields, and markets', () => {
+  const host = new CyberBattleGame({ presetId: 'classic', mode: 'p2p', humanSide: PLAYER.P2, rng: createSeededRng(88) });
+  host.beginTurn();
+  const p2 = host.players[PLAYER.P2];
+  const grenade = createCardInstance('grenade');
+  p2.hand.push(grenade);
+  host.playFlipCard(grenade.uid, 24, 24, 0);
+
+  const snap = JSON.parse(JSON.stringify(host.exportSnapshot()));
+  const guest = new CyberBattleGame({ presetId: 'classic', mode: 'p2p', humanSide: PLAYER.P1, rng: createSeededRng(1) });
+  guest.importSnapshot(snap);
+
+  assert.equal(guest.turnNumber, host.turnNumber);
+  assert.equal(guest.activePlayerId, host.activePlayerId);
+  assert.equal(guest.board.getOwner(24, 24), PLAYER.P2);
+  assert.equal(guest.players[PLAYER.P2].hand.length, host.players[PLAYER.P2].hand.length);
+  assert.equal(guest.markets.tradingPostOffers[0].uid, host.markets.tradingPostOffers[0].uid);
+});
+

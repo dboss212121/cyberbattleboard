@@ -68,8 +68,8 @@ export class CyberBattleGame {
     this.players[PLAYER.P1].dealOpeningHand(rng);
     this.players[PLAYER.P2].dealOpeningHand(rng);
 
-    // Human moves first in solo AI mode for snappy engagement; P1 moves first in hotseat
-    this.activePlayerId = mode === 'ai' ? humanSide : PLAYER.P1;
+    // Human/Host moves first in AI and P2P modes; P1 moves first in hotseat
+    this.activePlayerId = mode === 'ai' || mode === 'p2p' ? humanSide : PLAYER.P1;
     this.turnNumber = 0;
     this.phase = PHASE.ACTION;
     this.pendingAction = null;
@@ -114,6 +114,7 @@ export class CyberBattleGame {
     const player = this.getActivePlayer();
     player.turnsTaken += 1;
     player.usedFreeShieldThisTurn = false;
+    player.usedFreeTechThisTurn = false;
 
     // Decrement enemy's reveal-hand timer if active
     if (player.handRevealedTurns > 0) {
@@ -414,6 +415,11 @@ export class CyberBattleGame {
       this._addLog(transformed.summary, 'shield', defender.id);
     }
 
+    const isFreeAction = Boolean(pending.card.freeAction && !attacker.usedFreeTechThisTurn);
+    if (isFreeAction) {
+      attacker.usedFreeTechThisTurn = true;
+    }
+
     if (!transformed.cancelled) {
       const actualCaster = transformed.reflected ? defender : attacker;
       const actualTarget = transformed.reflected ? attacker : defender;
@@ -427,9 +433,25 @@ export class CyberBattleGame {
         card: pending.card,
         reflected: transformed.reflected,
         minimized: transformed.minimized,
+        freeAction: isFreeAction,
         ...result,
       });
-      this._addLog(result.summary, 'tech', actualCaster.id);
+      this._addLog(
+        `${result.summary}${isFreeAction ? ' ⚡ (Bonus Action — Keep Playing!)' : ''}`,
+        'tech',
+        actualCaster.id
+      );
+    }
+
+    if (isFreeAction) {
+      // Quick-Cast Tech does NOT end turn — return cleanly to ACTION phase
+      this.victory = evaluateVictoryState(this.board);
+      if (this.victory.winner !== PLAYER.NONE) {
+        this._finishMatch(this.victory.winner, this.victory.winType, events);
+      } else {
+        this.phase = PHASE.ACTION;
+      }
+      return;
     }
 
     this._postActionChecks(events);
@@ -578,5 +600,51 @@ export class CyberBattleGame {
     const winName = this.players[winnerId].name;
     const reason = winType === 'BACKLINE_BREACH' ? 'Home Sector + Backline Breach' : 'Home Sector + Midline Supremacy';
     this._addLog(`VICTORY: ${winName} achieved ${reason}!`, 'victory', winnerId);
+  }
+
+  /**
+   * Exports a JSON-serializable authoritative snapshot for P2P WebRTC state sync.
+   */
+  exportSnapshot() {
+    return {
+      presetId: this.presetId,
+      mode: this.mode,
+      activePlayerId: this.activePlayerId,
+      turnNumber: this.turnNumber,
+      phase: this.phase,
+      pendingAction: this.pendingAction,
+      winner: this.winner,
+      winType: this.winType,
+      log: this.log,
+      board: this.board.serialize(),
+      markets: this.markets.serialize(),
+      players: {
+        [PLAYER.P1]: this.players[PLAYER.P1].serialize(),
+        [PLAYER.P2]: this.players[PLAYER.P2].serialize(),
+      },
+    };
+  }
+
+  /**
+   * Hydrates local CyberBattleGame instance from an authoritative Host snapshot.
+   */
+  importSnapshot(snap) {
+    if (!snap) return;
+    if (snap.presetId !== this.presetId) {
+      this.presetId = snap.presetId;
+      this.board = new Board(snap.presetId);
+    }
+    this.board.hydrate(snap.board);
+    this.markets.hydrate(snap.markets);
+    this.players[PLAYER.P1].hydrate(snap.players[PLAYER.P1]);
+    this.players[PLAYER.P2].hydrate(snap.players[PLAYER.P2]);
+    this.activePlayerId = snap.activePlayerId;
+    this.turnNumber = snap.turnNumber;
+    this.phase = snap.phase;
+    this.pendingAction = snap.pendingAction || null;
+    this.winner = snap.winner || PLAYER.NONE;
+    this.winType = snap.winType || null;
+    this.log = snap.log || [];
+    this.victory = evaluateVictoryState(this.board);
   }
 }

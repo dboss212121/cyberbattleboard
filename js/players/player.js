@@ -25,6 +25,7 @@ export class PlayerState {
     this.freezeImmune = false;
     this.handRevealedTurns = 0;
     this.usedFreeShieldThisTurn = false;
+    this.usedFreeTechThisTurn = false;
     this.turnsTaken = 0;
 
     this._initDeck(rng);
@@ -119,5 +120,44 @@ export class PlayerState {
 
   hasPistol() {
     return this.hand.some((c) => c.isUpgradeKey);
+  }
+
+  serialize() {
+    return {
+      id: this.id,
+      name: this.name,
+      isAI: this.isAI,
+      personalityId: this.personalityId,
+      deck: this.deck,
+      hand: this.hand,
+      discard: this.discard,
+      shields: this.shields,
+      upgrades: Array.from(this.upgrades),
+      skipDraw: this.skipDraw,
+      skipAction: this.skipAction,
+      freezeImmune: this.freezeImmune,
+      handRevealedTurns: this.handRevealedTurns,
+      usedFreeShieldThisTurn: this.usedFreeShieldThisTurn,
+      usedFreeTechThisTurn: this.usedFreeTechThisTurn,
+      turnsTaken: this.turnsTaken,
+    };
+  }
+
+  hydrate(data) {
+    this.name = data.name;
+    this.isAI = Boolean(data.isAI);
+    this.personalityId = data.personalityId || null;
+    this.deck = data.deck || [];
+    this.hand = data.hand || [];
+    this.discard = data.discard || [];
+    this.shields = data.shields || [];
+    this.upgrades = new Set(data.upgrades || []);
+    this.skipDraw = Boolean(data.skipDraw);
+    this.skipAction = Boolean(data.skipAction);
+    this.freezeImmune = Boolean(data.freezeImmune);
+    this.handRevealedTurns = data.handRevealedTurns || 0;
+    this.usedFreeShieldThisTurn = Boolean(data.usedFreeShieldThisTurn);
+    this.usedFreeTechThisTurn = Boolean(data.usedFreeTechThisTurn);
+    this.turnsTaken = data.turnsTaken || 0;
   }
 }

@@ -776,6 +776,143 @@ export class HudController {
     this.el.scannerDetail.textContent = `${zoneLabel}${lmLabel}`;
   }
 
+  /**
+   * Renders a floating translucent holographic tooltip on the board explaining why
+   * landmarks & strategic zones matter (toggleable off via the 💡 button for advanced players).
+   */
+  renderBoardTooltip(game, tile, viewPlayerId, hintsEnabled) {
+    const tip = document.getElementById('board-tooltip');
+    if (!tip) return;
+
+    if (!hintsEnabled || !tile || !game || game.phase === PHASE.GAME_OVER) {
+      tip.classList.add('hidden');
+      return;
+    }
+
+    const board = game.board;
+    const { r, c } = tile;
+    const lm = board.getLandmark(r, c);
+    const zone = board.getRowZone(r);
+    const owner = board.getOwner(r, c);
+    const me = game.players[viewPlayerId];
+    const opp = game.getOpponent(viewPlayerId);
+    const myVic = game.victory.players[me.id];
+    const rowSt = board.getRowStats(r);
+    const myRowTiles = me.id === PLAYER.P1 ? rowSt.p1 : rowSt.p2;
+    const oppRowTiles = me.id === PLAYER.P1 ? rowSt.p2 : rowSt.p1;
+
+    const activeVirus = board.virusSeeds.find((s) => s.row === r && s.col === c);
+
+    let title = '';
+    let badge = '';
+    let body = '';
+    let accent = 'teal';
+
+    if (lm === LANDMARK.TRADING_POST) {
+      const ownedByMe = owner === me.id;
+      const ownedByOpp = owner === opp.id;
+      const costNow = game.markets.getTradingPostCost(board, me);
+      title = '⇄ TRADING POST PAD';
+      badge = ownedByMe ? 'CONTROLLED (-1 COST)' : ownedByOpp ? 'ENEMY HELD' : 'NEUTRAL';
+      body = `Capture & hold any gold Trading Post tile to slash your Trading Post exchange cost by -1 card (currently ${costNow} card${costNow > 1 ? 's' : ''}). Stacks with Trade Optimizer down to 1 card!`;
+      accent = 'amber';
+    } else if (lm === LANDMARK.RELAY_NODE) {
+      const ready = board.isRelayReady(r, c);
+      const cd = board.relayCooldowns.get(board.idx(r, c)) || 0;
+      title = '◈ NEURAL RELAY NODE';
+      badge = ready ? 'CHARGED • READY' : `RECHARGING (${cd}T)`;
+      body = ready
+        ? `High-priority beacon! Capturing this tile triggers an instant ${board.size >= 40 ? 25 : 13}-tile diamond Signal Cascade in your color.`
+        : `This Relay recently fired and is recharging (${cd} turn${cd > 1 ? 's' : ''} remaining).`;
+      accent = 'teal';
+    } else if (lm === LANDMARK.BUNKER) {
+      const fortified = board.isFortified(r, c);
+      title = '⛨ MIDLINE FIREWALL BUNKER';
+      badge = fortified ? 'ARMORED' : 'BREACHED';
+      body =
+        'Strategic Midline anchor. Fortifies itself and adjacent friendly Midline tiles to absorb 1 non-piercing enemy hit (EMP Wave, Railgun, & Orbital Ion pierce armor).';
+      accent = 'amber';
+    } else if (activeVirus) {
+      const isMine = activeVirus.owner === me.id;
+      title = '☣ LIVING VIRUS SEED';
+      badge = `${activeVirus.turnsLeft}T GROWTH LEFT`;
+      body = `${isMine ? 'Your' : `${opp.name}'s`} active malware core. Automatically spreads +3 adjacent tiles at the start of its owner's turn.`;
+      accent = 'green';
+    } else if (zone === 'midline') {
+      const [mA, mB] = board.preset.midRows;
+      title = `MIDLINE CORRIDOR (R${mA + 1}–R${mB + 1})`;
+      badge = `ROW ${r + 1}: ${myRowTiles}/${myVic.majorityThreshold}`;
+      body = `Victory Condition 2A: Hold majority (${myVic.majorityThreshold}+ tiles) on BOTH Row ${mA + 1} & Row ${mB + 1} alongside your Home Sector to win!`;
+      accent = 'amber';
+    } else if (
+      (zone === 'p1_backline' && me.id === PLAYER.P2) ||
+      (zone === 'p2_backline' && me.id === PLAYER.P1)
+    ) {
+      title = `ENEMY BACK ROW (R${r + 1})`;
+      badge = `BREACH ${myRowTiles}/${myVic.majorityThreshold}`;
+      body = `Victory Condition 2B: Capture majority (${myVic.majorityThreshold}+ tiles) on your opponent's back row alongside your Home Sector for an instant Backline Breach victory!`;
+      accent = 'purple';
+    } else if (
+      (zone === 'p1_backline' && me.id === PLAYER.P1) ||
+      (zone === 'p2_backline' && me.id === PLAYER.P2)
+    ) {
+      title = `YOUR BACKLINE CORE (R${r + 1})`;
+      badge = `DEFENDING ${myRowTiles}/${board.size}`;
+      body = `Defend this row! If ${opp.name} captures ${myVic.majorityThreshold}+ tiles here while holding their Home Sector, they win by Backline Breach.`;
+      accent = 'teal';
+    } else if (
+      (zone === 'p1_home' && me.id === PLAYER.P1) ||
+      (zone === 'p2_home' && me.id === PLAYER.P2)
+    ) {
+      const controlled = game.victory.rowControl[r] === me.id;
+      title = `YOUR HOME SECTOR (ROW ${r + 1})`;
+      badge = controlled
+        ? '✓ ROW LOCKED'
+        : `${myRowTiles}/${board.preset.homeRowTileMin} TILES`;
+      body = `Victory Condition 1: Control ${myVic.homeRequired}/${myVic.homeTotal} Home Rows (you hold ${myVic.homeControlled}). Hold ≥${board.preset.homeRowTileMin} tiles & lead opponent (${oppRowTiles}) in a row to lock it.`;
+      accent = 'teal';
+    } else if (zone === 'p1_home' || zone === 'p2_home') {
+      title = `ENEMY HOME SECTOR (ROW ${r + 1})`;
+      badge = `ENEMY ${oppRowTiles} • YOU ${myRowTiles}`;
+      body = `Contesting enemy Home Rows denies ${opp.name} their Condition 1 requirement (${myVic.homeRequired}/${myVic.homeTotal} rows).`;
+      accent = 'purple';
+    } else {
+      // Plain contested no-man's-land: don't clutter with a tooltip!
+      tip.classList.add('hidden');
+      return;
+    }
+
+    tip.dataset.accent = accent;
+    tip.innerHTML = `
+      <div class="btip-head">
+        <span class="btip-title">${title}</span>
+        <span class="btip-badge">${badge}</span>
+      </div>
+      <div class="btip-body">${body}</div>
+    `;
+    tip.classList.remove('hidden');
+
+    // Smart viewport positioning: follow cursor on desktop; dock neatly below camera bar on phones
+    if (window.innerWidth <= 820) {
+      tip.style.left = '50%';
+      tip.style.top = '122px';
+      tip.style.transform = 'translateX(-50%)';
+    } else {
+      const tw = 270;
+      const th = tip.offsetHeight || 86;
+      const pad = 18;
+      let left = (tile.clientX || window.innerWidth / 2) + pad;
+      let top = (tile.clientY || window.innerHeight / 2) - th / 2;
+      if (left + tw > window.innerWidth - 16) {
+        left = (tile.clientX || window.innerWidth / 2) - tw - pad;
+      }
+      top = Math.max(70, Math.min(window.innerHeight - th - 180, top));
+      tip.style.left = `${Math.round(left)}px`;
+      tip.style.top = `${Math.round(top)}px`;
+      tip.style.transform = 'none';
+    }
+  }
+
   showVictoryModal(game, viewPlayerId, quip) {
     const p1V = game.victory.players[PLAYER.P1];
     const p2V = game.victory.players[PLAYER.P2];

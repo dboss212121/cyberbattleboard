@@ -95,6 +95,10 @@ export function resolveTechEffect(card, caster, target, { minimized = false, rng
         details.summary = `${target.name}'s Firewall Immunity resisted ${card.name}!`;
       } else {
         target.skipAction = true;
+        if (card.drawOnPlay) {
+          const d = caster.drawOne(rng);
+          if (d.card) details.drawnCards.push(d.card);
+        }
         details.summary = `${card.name} locked down ${target.name}'s next primary action!`;
       }
       break;

@@ -470,7 +470,9 @@ export class TacticalBoardRenderer {
         (tile?.c ?? -1) !== (this.hoverTile?.c ?? -1);
       if (changed) {
         this.hoverTile = tile;
-        this.onHoverTile(tile);
+        this.onHoverTile(tile ? { ...tile, clientX: e.clientX, clientY: e.clientY } : null);
+      } else if (tile) {
+        this.onHoverTile({ ...tile, clientX: e.clientX, clientY: e.clientY, sameTile: true });
       }
     });
 
@@ -513,7 +515,7 @@ export class TacticalBoardRenderer {
                 }
               } else {
                 this.hoverTile = tile;
-                this.onHoverTile(tile);
+                this.onHoverTile({ ...tile, clientX: e.clientX, clientY: e.clientY, fromTouch: true });
               }
             }
           }

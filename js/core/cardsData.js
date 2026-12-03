@@ -237,9 +237,9 @@ export const FLIP_CARDS = {
     flipOnTouch: false,
     pierceBunkers: true,
     accent: '#d27bff',
-    tagline: 'Hijack disconnected enemy cluster (up to 32 tiles)',
+    tagline: 'Hijack disconnected enemy cluster (up to 20 tiles)',
     description:
-      'Infiltrate any enemy tile and flood-flip their connected territory pocket from the inside out.',
+      'Infiltrate any enemy tile and flood-flip their connected territory pocket (up to 20 tiles) from the inside out.',
     marketWeight: 3,
   },
   orbital_ion: {
@@ -270,10 +270,11 @@ export const TECH_CARDS = {
     category: CARD_CATEGORY.TECH,
     effect: 'force_discard',
     amount: 2,
+    freeAction: true,
     accent: '#ffb94d',
-    tagline: 'Opponent discards 2 random cards',
+    tagline: '⚡ FREE ACTION • Opponent discards 2 cards',
     description:
-      'Injects corrupt packets into the enemy buffer, forcing them to dump 2 cards immediately.',
+      'Quick-Cast (1 free Tech/turn): Injects corrupt packets forcing the opponent to discard 2 cards — you still keep your board Action!',
     deckCopies: 3,
   },
   steal_card: {
@@ -284,10 +285,11 @@ export const TECH_CARDS = {
     category: CARD_CATEGORY.TECH,
     effect: 'steal_card',
     amount: 1,
+    freeAction: true,
     accent: '#ffcf54',
-    tagline: 'Steal 1 card from opponent hand',
+    tagline: '⚡ FREE ACTION • Steal 1 enemy card',
     description:
-      'Hijacks a live tactical card straight from your opponent’s hand into your own.',
+      'Quick-Cast (1 free Tech/turn): Hijacks a live tactical card straight from your opponent’s hand without costing your board Action!',
     deckCopies: 3,
   },
   reveal_hand: {
@@ -299,10 +301,11 @@ export const TECH_CARDS = {
     effect: 'reveal_hand',
     duration: 3,
     drawOnPlay: 1,
+    freeAction: true,
     accent: '#68f0ff',
-    tagline: 'Reveal enemy hand & shields (3 turns) + Draw 1',
+    tagline: '⚡ FREE ACTION • Reveal hand (3T) + Draw 1',
     description:
-      'Decrypts opponent intel for 3 turns so you can read their shields and elite payloads, plus draws 1 card.',
+      'Quick-Cast (1 free Tech/turn): Decrypts enemy hand & shields for 3 turns and draws 1 card without ending your turn!',
     deckCopies: 3,
   },
   skip_draw: {
@@ -312,10 +315,11 @@ export const TECH_CARDS = {
     tier: 'core',
     category: CARD_CATEGORY.TECH,
     effect: 'skip_draw',
+    freeAction: true,
     accent: '#ff8a5b',
-    tagline: 'Opponent skips their next Draw',
+    tagline: '⚡ FREE ACTION • Enemy skips next Draw',
     description:
-      'Severs the enemy’s draw uplink on their upcoming turn, starving them of ammo.',
+      'Quick-Cast (1 free Tech/turn): Severs the enemy’s next draw uplink while still letting you deploy a Flip card this turn!',
     deckCopies: 3,
   },
   skip_action: {
@@ -325,10 +329,12 @@ export const TECH_CARDS = {
     tier: 'elite',
     category: CARD_CATEGORY.TECH,
     effect: 'skip_action',
+    drawOnPlay: 1,
+    freeAction: false,
     accent: '#7ce7ff',
-    tagline: 'Opponent loses their next Action',
+    tagline: 'Enemy loses next Action + Draw 1',
     description:
-      'Locks down the opponent’s command deck for one full turn (cannot chain twice in a row).',
+      'Elite lockdown: Freezes the opponent’s next primary action (cannot chain twice in a row) and draws you 1 fresh card.',
     deckCopies: 1,
     marketWeight: 2,
   },
@@ -340,10 +346,11 @@ export const TECH_CARDS = {
     category: CARD_CATEGORY.TECH,
     effect: 'shield_breaker',
     drawOnPlay: 1,
+    freeAction: true,
     accent: '#ff6e9c',
-    tagline: 'Shatter 1 enemy Shield + Draw 1',
+    tagline: '⚡ FREE ACTION • Shatter 1 Shield + Draw 1',
     description:
-      'Overloads an enemy Shield Reserve slot before your big offensive strike, and draws 1 card.',
+      'Quick-Cast (1 free Tech/turn): Strips an enemy Shield and draws 1 card — combo directly into your Railgun or Nova Grid on the same turn!',
     deckCopies: 2,
   },
 };

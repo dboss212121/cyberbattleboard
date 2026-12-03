@@ -64,7 +64,7 @@ export const BOARD_PRESETS = {
     homeRowTileMin: 12, // At least 12 tiles (24%) + more than opponent to control a home row
     majorityThreshold: 26, // Strictly >50% of 50 tiles for Midline & Backline Breach
     relayRadius: 3, // Diamond burst (25 tiles)
-    spyMaxTiles: 32,
+    spyMaxTiles: 20, // Captures disconnected enemy pockets without erasing an entire backline
   },
   blitz: {
     id: 'blitz',
@@ -77,7 +77,7 @@ export const BOARD_PRESETS = {
     homeRowTileMin: 6, // At least 6 tiles (25%) + more than opponent
     majorityThreshold: 13, // Strictly >50% of 24 tiles
     relayRadius: 2, // Diamond burst (13 tiles)
-    spyMaxTiles: 18,
+    spyMaxTiles: 12,
   },
 };
 
@@ -89,10 +89,10 @@ export const GAME_CONFIG = {
   TRADING_POST_BASE_COST: 3,
   SHIELD_MARKET_COST: 2,
   UPGRADE_MIN_HAND: 2,
-  RELAY_COOLDOWN_TURNS: 3,
+  RELAY_COOLDOWN_TURNS: 5,
   VIRUS_GROWTH_TURNS: 2,
   VIRUS_GROWTH_TILES: 3,
-  ATTACK_BOOSTER_TILES: 3,
+  ATTACK_BOOSTER_TILES: 2,
   OVERCLOCK_REACH: 2,
   AEGIS_INTERVAL: 3,
 };
