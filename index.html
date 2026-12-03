@@ -1,0 +1,409 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CyberBattleBoard — Holographic Territory & Cyber-Card Strategy</title>
+  <meta
+    name="description"
+    content="CyberBattleBoard is a futuristic translucent-glass territory control & tactical card warfare game on a 50x50 cyber grid with 3D holographic cards, Railguns, Shields, Trading Posts, and AI Commanders."
+  />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&family=Orbitron:wght@600;700;800&family=Rajdhani:wght@600;700&display=swap"
+    rel="stylesheet"
+  />
+  <link rel="stylesheet" href="css/styles.css" />
+</head>
+<body>
+  <!-- Full-Screen 50x50 Holographic Tactical Board Stage -->
+  <main class="board-stage" id="board-stage">
+    <canvas id="tactical-canvas" aria-label="CyberBattleBoard 50 by 50 Tactical Grid"></canvas>
+    <!-- 3D Flying Holographic Card FX Layer -->
+    <div class="fx-layer" id="fx-layer" aria-hidden="true"></div>
+  </main>
+
+  <!-- Floating Top-Center Compact Telemetry Pill -->
+  <header class="top-hud" id="top-hud">
+    <div class="top-pill glass-panel">
+      <div class="brand-cluster">
+        <span class="brand-hex">◈</span>
+        <span class="brand-title">CYBERBATTLEBOARD</span>
+        <span class="turn-chip" id="hud-turn">T01</span>
+      </div>
+
+      <div class="victory-telemetry" id="victory-telemetry" aria-live="polite">
+        <!-- Player 2 (Teal) Progress -->
+        <div class="faction-meter meter-teal" id="meter-p2">
+          <div class="meter-head">
+            <span class="meter-dot dot-teal"></span>
+            <span class="meter-name" id="hud-p2-name">TEAL</span>
+            <span class="meter-tiles" id="hud-p2-tiles">50</span>
+          </div>
+          <div class="meter-badges">
+            <span class="cond-pill" id="hud-p2-home" title="Condition 1: Home Sector Rows Controlled">HOME 1/12</span>
+            <span class="cond-pill" id="hud-p2-mid" title="Condition 2A: Midline Rows 25 & 26 Majority">MID 0/2</span>
+            <span class="cond-pill" id="hud-p2-breach" title="Condition 2B: Enemy Backline Majority">BREACH 0%</span>
+          </div>
+        </div>
+
+        <div class="turn-orb" id="turn-orb" title="Active Turn">
+          <span class="turn-orb-label" id="turn-orb-label">YOUR TURN</span>
+        </div>
+
+        <!-- Player 1 (Purple) Progress -->
+        <div class="faction-meter meter-purple" id="meter-p1">
+          <div class="meter-head">
+            <span class="meter-tiles" id="hud-p1-tiles">50</span>
+            <span class="meter-name" id="hud-p1-name">VEX-9</span>
+            <span class="meter-dot dot-purple"></span>
+          </div>
+          <div class="meter-badges">
+            <span class="cond-pill" id="hud-p1-home" title="Condition 1: Home Sector Rows Controlled">HOME 1/12</span>
+            <span class="cond-pill" id="hud-p1-mid" title="Condition 2A: Midline Rows 25 & 26 Majority">MID 0/2</span>
+            <span class="cond-pill" id="hud-p1-breach" title="Condition 2B: Enemy Backline Majority">BREACH 0%</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="hud-icon-controls">
+        <button class="hud-icon-btn" id="btn-reset-zoom" type="button" title="Reset Board Zoom (100%)">⌖</button>
+        <button class="hud-icon-btn" id="btn-rules" type="button" title="Tactical Codex & Rules">?</button>
+        <button class="hud-icon-btn" id="btn-mute" type="button" title="Toggle Audio">🔊</button>
+        <button class="hud-icon-btn" id="btn-menu" type="button" title="Match Setup / Lobby">☰</button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Floating Top-Left Corner Dock: AI Commander Comms & Enemy Intel (Collapsible) -->
+  <aside class="corner-dock dock-top-left" id="dock-comms">
+    <div class="glass-panel comms-card" id="comms-panel">
+      <div class="dock-header">
+        <div class="comms-identity">
+          <div class="ai-avatar-ring" id="ai-avatar-ring">
+            <svg class="ai-wave-svg" viewBox="0 0 60 32" aria-hidden="true">
+              <polyline id="ai-wave-line" points="2,16 12,16 18,6 24,26 30,10 36,22 42,12 48,16 58,16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </div>
+          <div class="comms-meta">
+            <div class="comms-name-row">
+              <span class="comms-name" id="comms-name">VEX-9</span>
+              <span class="comms-badge" id="comms-badge">BALANCED</span>
+            </div>
+            <div class="comms-sub" id="comms-sub">The Snarky Tactician</div>
+          </div>
+        </div>
+        <button class="dock-collapse-btn" data-collapse="dock-comms" type="button" title="Collapse/Expand Comms">−</button>
+      </div>
+
+      <div class="dock-body">
+        <p class="comms-speech" id="comms-speech" aria-live="polite">
+          Grid initialized. Try not to trip over your own firewalls, Commander.
+        </p>
+
+        <div class="enemy-intel-row">
+          <span class="intel-chip" id="opp-hand-chip" title="Opponent Cards in Hand">🃏 5</span>
+          <span class="intel-chip" id="opp-shield-chip" title="Opponent Active Shields">⛨ 0/3</span>
+          <span class="intel-chip" id="opp-upgrade-chip" title="Opponent Permanent Upgrades">⚡ 0</span>
+          <span class="intel-chip intel-revealed hidden" id="opp-revealed-chip" title="Deep Scan Active">👁 SCAN</span>
+        </div>
+
+        <!-- Revealed Enemy Hand Strip (Visible when Deep Scan active) -->
+        <div class="revealed-hand-drawer hidden" id="revealed-hand-drawer">
+          <div class="revealed-title">DECRYPTED ENEMY HAND</div>
+          <div class="revealed-cards-list" id="revealed-cards-list"></div>
+        </div>
+      </div>
+    </div>
+  </aside>
+
+  <!-- Floating Top-Right Corner Dock: Markets & Upgrade Forge Launcher + Expandable Overlay -->
+  <aside class="corner-dock dock-top-right" id="dock-markets">
+    <div class="market-icon-bar">
+      <button class="market-tab-btn glass-panel" id="tab-trading" type="button" title="Trading Post — Trade cards for Elite Blueprints">
+        <span class="tab-glyph">⇄</span>
+        <span class="tab-label">TRADE</span>
+        <span class="tab-badge" id="badge-trade-cost">3</span>
+      </button>
+      <button class="market-tab-btn glass-panel" id="tab-shields" type="button" title="Shield Market — Buy Defensive Reaction Shields">
+        <span class="tab-glyph">⛨</span>
+        <span class="tab-label">SHIELD</span>
+        <span class="tab-badge" id="badge-shield-count">0/3</span>
+      </button>
+      <button class="market-tab-btn glass-panel" id="tab-upgrades" type="button" title="Upgrade Forge — Spend Pistol + Hand for Permanent Upgrades">
+        <span class="tab-glyph">⚡</span>
+        <span class="tab-label">FORGE</span>
+        <span class="tab-badge" id="badge-upgrade-ready">KEY</span>
+      </button>
+    </div>
+
+    <!-- Expandable Translucent Glass Overlay Window for Active Market Tab -->
+    <section class="glass-panel market-window hidden" id="market-window" aria-label="Market Overlay">
+      <div class="dock-header">
+        <div>
+          <h2 class="market-win-title" id="market-win-title">TRADING POST</h2>
+          <p class="market-win-sub" id="market-win-sub">Trade cards for Elite Payloads</p>
+        </div>
+        <button class="dock-collapse-btn" id="btn-close-market" type="button" title="Close Window">✕</button>
+      </div>
+      <div class="market-win-body" id="market-win-body"></div>
+    </section>
+  </aside>
+
+  <!-- Floating Bottom-Left Corner Dock: Installed Upgrades & Combat Telemetry Log (Collapsible) -->
+  <aside class="corner-dock dock-bottom-left" id="dock-log">
+    <div class="glass-panel log-card">
+      <div class="dock-header">
+        <span class="dock-title">MODULES & FEED</span>
+        <button class="dock-collapse-btn" data-collapse="dock-log" type="button" title="Collapse/Expand Log">−</button>
+      </div>
+      <div class="dock-body">
+        <div class="installed-upgrades-row" id="installed-upgrades-row">
+          <span class="empty-hint">No permanent upgrades forged yet</span>
+        </div>
+        <div class="combat-log-list" id="combat-log-list" aria-live="polite"></div>
+      </div>
+    </div>
+  </aside>
+
+  <!-- Floating Bottom-Right Corner Dock: 3D Holo-Deck Stack & Hovered Tile Scanner (Collapsible) -->
+  <aside class="corner-dock dock-bottom-right" id="dock-deck">
+    <div class="glass-panel deck-card">
+      <div class="dock-header">
+        <span class="dock-title">UPLINK DECK</span>
+        <button class="dock-collapse-btn" data-collapse="dock-deck" type="button" title="Collapse/Expand Deck">−</button>
+      </div>
+      <div class="dock-body deck-dock-body">
+        <div class="deck-stack-wrap">
+          <div class="deck-stack" id="deck-stack" title="Draw Deck">
+            <div class="deck-card-layer l3"></div>
+            <div class="deck-card-layer l2"></div>
+            <div class="deck-card-layer l1"></div>
+          </div>
+          <div class="deck-counts">
+            <div><span class="mono-num" id="hud-deck-count">52</span> <span class="mono-lbl">DECK</span></div>
+            <div><span class="mono-num" id="hud-discard-count">0</span> <span class="mono-lbl">DISC</span></div>
+          </div>
+        </div>
+        <div class="tile-scanner" id="tile-scanner">
+          <div class="scanner-coords" id="scanner-coords">R-- : C--</div>
+          <div class="scanner-detail" id="scanner-detail">Scroll: zoom • Right-drag: pan</div>
+        </div>
+      </div>
+    </div>
+  </aside>
+
+  <!-- Floating Bottom-Center Dock: Contextual Action Bar + Shield Reserve + 3D Fanned Hand -->
+  <section class="hand-dock" id="hand-dock" aria-label="Your Tactical Hand">
+    <!-- Floating Contextual Action Pill -->
+    <div class="context-bar glass-panel" id="context-bar">
+      <span class="context-status" id="context-status">Select a card from your hand to deploy</span>
+      <div class="context-actions" id="context-actions">
+        <button class="btn btn-teal btn-sm hidden" id="btn-rotate" type="button" title="Rotate Pattern (Key: R)">↻ Rotate (R)</button>
+        <button class="btn btn-gold btn-sm hidden" id="btn-confirm-action" type="button">Confirm</button>
+        <button class="btn btn-ghost btn-sm hidden" id="btn-cancel-selection" type="button">Cancel</button>
+        <button class="btn btn-outline btn-sm" id="btn-pass-turn" type="button" title="Draw 1 card and end your turn">⚡ Overclock (+1)</button>
+        <button class="dock-collapse-btn" id="btn-toggle-hand" type="button" title="Minimize/Restore Hand">▾</button>
+      </div>
+    </div>
+
+    <!-- Fanned 3D Cards + Translucent Shield Reserve -->
+    <div class="hand-tray" id="hand-tray">
+      <div class="shield-reserve-dock glass-panel" id="shield-reserve-dock" title="Your Active Shield Reserve (Triggers automatically when attacked)">
+        <div class="reserve-label">SHIELDS</div>
+        <div class="reserve-slots" id="reserve-slots"></div>
+      </div>
+
+      <div class="hand-fan hand-self" id="self-hand"></div>
+    </div>
+  </section>
+
+  <!-- Defensive Shield Intercept Overlay (Non-blocking center-bottom so threatened grid remains visible!) -->
+  <div class="intercept-banner hidden" id="intercept-banner" role="dialog" aria-label="Incoming Attack Shield Intercept">
+    <div class="glass-panel intercept-card">
+      <div class="intercept-left">
+        <div class="intercept-kicker">⚠ INCOMING HOSTILE SIGNAL</div>
+        <h2 class="intercept-title" id="intercept-title">ENEMY RAILGUN DETECTED</h2>
+        <p class="intercept-desc" id="intercept-desc">Choose a Shield card from your reserve to counter, or let the impact land.</p>
+        <div class="intercept-incoming-preview" id="intercept-incoming-preview"></div>
+      </div>
+      <div class="intercept-right">
+        <div class="intercept-shields-row" id="intercept-shields-row"></div>
+        <button class="btn btn-ghost btn-sm" id="btn-decline-shield" type="button">Let Impact Land</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Local Hotseat Privacy Curtain -->
+  <div class="modal-backdrop hidden" id="hotseat-curtain">
+    <div class="modal-card glass-panel curtain-card">
+      <div class="summary-kicker">ENCRYPTED HANDOFF</div>
+      <h2 class="summary-title" id="curtain-title">PASS CONTROLS TO PLAYER 2</h2>
+      <p class="summary-desc">Hands are concealed during turn transition.</p>
+      <button class="btn btn-teal btn-lg" id="btn-curtain-ready" type="button">Decrypt Hand & Begin Turn</button>
+    </div>
+  </div>
+
+  <!-- Lobby / Match Setup Modal -->
+  <div class="modal-backdrop" id="lobby-modal">
+    <div class="modal-card glass-panel lobby-card">
+      <div class="lobby-crest">
+        <span class="crest-hex">◈ CYBER WARFARE PROTOCOL ◈</span>
+        <h1>CYBERBATTLEBOARD</h1>
+        <p class="lobby-subtitle">50×50 Territory Domination • 3D Tactical Cards • Dual-Condition Victory</p>
+      </div>
+
+      <div class="lobby-form">
+        <div class="lobby-two-col">
+          <div class="field-row">
+            <label class="field-label" for="input-player-name">Commander Callsign</label>
+            <input class="field-input" id="input-player-name" type="text" maxlength="18" value="OPERATOR-01" autocomplete="off" />
+          </div>
+
+          <div class="field-row">
+            <span class="field-label">Battle Mode</span>
+            <div class="segmented-control compact-seg" role="radiogroup">
+              <button type="button" class="seg-btn active" data-mode="ai"><strong>vs AI</strong></button>
+              <button type="button" class="seg-btn" data-mode="hotseat"><strong>2P Local</strong></button>
+            </div>
+          </div>
+        </div>
+
+        <div class="field-row" id="ai-selector-row">
+          <span class="field-label">Select AI Commander Personality</span>
+          <div class="commander-grid" id="commander-grid">
+            <button type="button" class="commander-pick active" data-ai="vex9">
+              <div class="cmd-head"><strong>VEX-9</strong><span class="cmd-tag">BALANCED</span></div>
+              <span class="cmd-sub">Snarky tactician • Relays & mind games</span>
+            </button>
+            <button type="button" class="commander-pick" data-ai="kraken">
+              <div class="cmd-head"><strong>KRAKEN.EXE</strong><span class="cmd-tag tag-aggro">BLITZ</span></div>
+              <span class="cmd-sub">Chaos gremlin • Carpet Bombs & sabotage</span>
+            </button>
+            <button type="button" class="commander-pick" data-ai="aegis0">
+              <div class="cmd-head"><strong>AEGIS-0</strong><span class="cmd-tag tag-def">FORTRESS</span></div>
+              <span class="cmd-sub">Cold grandmaster • Shields & Midline lock</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="lobby-two-col">
+          <div class="field-row">
+            <span class="field-label">Your Faction Color</span>
+            <div class="segmented-control compact-seg" role="radiogroup">
+              <button type="button" class="seg-btn active" data-side="2">
+                <strong class="txt-teal">Teal (P2)</strong>
+                <span>Rows 36–50</span>
+              </button>
+              <button type="button" class="seg-btn" data-side="1">
+                <strong class="txt-purple">Purple (P1)</strong>
+                <span>Rows 1–15</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="field-row">
+            <span class="field-label">Grid Scale</span>
+            <div class="segmented-control compact-seg" role="radiogroup">
+              <button type="button" class="seg-btn active" data-preset="classic">
+                <strong>50×50 Classic</strong>
+                <span>Full Spec</span>
+              </button>
+              <button type="button" class="seg-btn" data-preset="blitz">
+                <strong>24×24 Blitz</strong>
+                <span>Fast Match</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div class="lobby-actions">
+          <button class="btn btn-teal btn-lg" id="btn-launch-game" type="button">
+            INITIALIZE TACTICAL GRID
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Match Victory / Defeat Modal -->
+  <div class="modal-backdrop hidden" id="victory-modal">
+    <div class="modal-card glass-panel summary-card">
+      <div class="summary-kicker" id="victory-kicker">GRID ASSIMILATED</div>
+      <h2 class="summary-title" id="victory-title">VICTORY</h2>
+      <p class="summary-desc" id="victory-desc">Home Sector + Midline Supremacy</p>
+
+      <div class="summary-scores">
+        <div class="summary-score-box">
+          <span class="sum-name" id="vic-p2-name">TEAL</span>
+          <span class="sum-pts txt-teal" id="vic-p2-tiles">0</span>
+          <span class="sum-sub" id="vic-p2-rows">0/12 Home Rows</span>
+        </div>
+        <div class="summary-vs">VS</div>
+        <div class="summary-score-box">
+          <span class="sum-name" id="vic-p1-name">PURPLE</span>
+          <span class="sum-pts txt-purple" id="vic-p1-tiles">0</span>
+          <span class="sum-sub" id="vic-p1-rows">0/12 Home Rows</span>
+        </div>
+      </div>
+
+      <p class="victory-quip" id="victory-quip"></p>
+
+      <div class="summary-actions">
+        <button class="btn btn-teal btn-lg" id="btn-rematch" type="button">Deploy Rematch</button>
+        <button class="btn btn-ghost" id="btn-victory-lobby" type="button">Back to Command Setup</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Slide-over Tactical Codex & Rules Drawer -->
+  <aside class="rules-drawer glass-panel hidden" id="rules-drawer" aria-label="CyberBattleBoard Rules">
+    <div class="rules-header">
+      <h2>TACTICAL CODEX</h2>
+      <button class="dock-collapse-btn" id="btn-close-rules" type="button" aria-label="Close codex">✕</button>
+    </div>
+    <div class="rules-body">
+      <section class="rules-section">
+        <h3>Dual Victory Conditions (Need BOTH)</h3>
+        <ul class="codex-list">
+          <li><strong>Condition 1 — Home Sector:</strong> Control at least <strong>12 of your 15 Home Rows</strong> (Rows 1–15 for Purple, Rows 36–50 for Teal; 6/8 on Blitz). A home row turns your color on the board margin once you hold ≥12 tiles &amp; lead the opponent there.</li>
+          <li><strong>Condition 2A — Midline Supremacy:</strong> Hold strict majority (&gt;50%, i.e. 26+ tiles) on <strong>BOTH Row 25 &amp; Row 26</strong>.</li>
+          <li><strong>Condition 2B — Backline Breach:</strong> Hold strict majority (26+ tiles) on your <strong>Opponent’s Back Row</strong> (Row 1 or Row 50).</li>
+        </ul>
+      </section>
+
+      <section class="rules-section">
+        <h3>Turn Structure</h3>
+        <p>Every turn you automatically <strong>Draw 1 card</strong>, then take <strong>1 Action</strong>: play a Flip Card, activate a Tech Card, trade at the Trading Post, buy a Shield, forge a permanent Upgrade, or Overclock (+1 card).</p>
+      </section>
+
+      <section class="rules-section">
+        <h3>Board Landmarks</h3>
+        <ul class="codex-list">
+          <li><strong>⇄ Trading Posts (Gold 2×2 Pads):</strong> Controlling any Trading Post tile grants a <strong>-1 card discount</strong> at the Trading Post (stacks with Trade Optimizer down to 1 card!).</li>
+          <li><strong>◈ Neural Relay Nodes (Cyan Diamonds):</strong> Capturing an active Relay triggers an instant <strong>25-tile diamond Signal Cascade</strong>! (3-turn recharge.)</li>
+          <li><strong>⛨ Midline Bunkers (Hex Anchors):</strong> Fortify adjacent Midline tiles so they absorb 1 non-piercing enemy strike.</li>
+        </ul>
+      </section>
+
+      <section class="rules-section">
+        <h3>Card Keywords &amp; Shields</h3>
+        <ul class="codex-list">
+          <li><strong>FREE / ADJACENT / INFILTRATE:</strong> Placement rules. Press <strong>R</strong> (or click Rotate) to orient beams, forks, and Railguns!</li>
+          <li><strong>VIRAL (Flip-on-Touch):</strong> Touching any enemy tile arcs bonus tiles straight into their territory.</li>
+          <li><strong>Shield Intercepts:</strong> Shields stored in your reserve trigger automatically when attacked — choose <em>Minimize</em>, <em>Deflect</em> (90° shift), <em>Reflect</em> (mirrors attack back!), or <em>Cancel</em>.</li>
+          <li><strong>Upgrade Forge:</strong> Hold at least 1 <strong>Pistol</strong> card + 1 other card to discard your hand and install a permanent Upgrade module (+1 reboot draw).</li>
+        </ul>
+      </section>
+
+      <section class="rules-section">
+        <h3>Controls</h3>
+        <p><strong>Left-Click</strong> tile to deploy • <strong>R</strong> to rotate pattern • <strong>Scroll Wheel</strong> to zoom • <strong>Right-Drag / Shift-Drag</strong> to pan • <strong>Esc</strong> to cancel selection.</p>
+      </section>
+    </div>
+  </aside>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
