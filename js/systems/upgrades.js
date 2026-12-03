@@ -11,19 +11,22 @@ export function getAvailableUpgrades(player) {
 
 /**
  * Checks whether `player` meets the Upgrade Forge requirement:
- * - Has at least 1 Pistol card in hand
- * - Has at least UPGRADE_MIN_HAND (2) total cards in hand (since entire hand is sacrificed)
+ * - Controls at least 1 tile of the Contested Center Forge Core on the Midline
+ * - Holds at least UPGRADE_MIN_HAND (3) total cards in hand (entire hand is sacrificed)
  * - Does not already own `upgradeKey`
  */
-export function canForgeUpgrade(player, upgradeKey) {
+export function canForgeUpgrade(board, player, upgradeKey) {
   if (!UPGRADE_CARDS[upgradeKey]) {
     return { ok: false, reason: 'Unknown upgrade module.' };
   }
   if (player.hasUpgrade(upgradeKey)) {
     return { ok: false, reason: 'Upgrade already installed.' };
   }
-  if (!player.hasPistol()) {
-    return { ok: false, reason: 'Requires at least 1 Pistol card in hand.' };
+  if (!board.controlsForgeCore(player.id)) {
+    return {
+      ok: false,
+      reason: 'Control the Center Forge Core (Midline) with an Adjacent card to unlock.',
+    };
   }
   if (player.hand.length < GAME_CONFIG.UPGRADE_MIN_HAND) {
     return {
@@ -38,8 +41,8 @@ export function canForgeUpgrade(player, upgradeKey) {
  * Forges a permanent Upgrade:
  * Discards player's entire hand, permanently activates upgrade, and draws 1 reboot card.
  */
-export function forgeUpgrade(player, upgradeKey, rng = Math.random) {
-  const check = canForgeUpgrade(player, upgradeKey);
+export function forgeUpgrade(board, player, upgradeKey, rng = Math.random) {
+  const check = canForgeUpgrade(board, player, upgradeKey);
   if (!check.ok) return { ok: false, error: check.reason };
 
   const discarded = player.discardHandAll();

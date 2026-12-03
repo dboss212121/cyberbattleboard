@@ -234,9 +234,14 @@ export function aiPlanAction(game, player) {
     }
   }
 
-  // 4. Evaluate Permanent Upgrade Forge (only when holding Pistol + 2..4 cards so sacrifice is efficient)
+  // 4. Evaluate Permanent Upgrade Forge (requires controlling Center Forge Core + 3..5 cards)
   const availUpgrades = getAvailableUpgrades(player);
-  if (availUpgrades.length > 0 && player.hasPistol() && player.hand.length >= GAME_CONFIG.UPGRADE_MIN_HAND && player.hand.length <= 4) {
+  if (
+    availUpgrades.length > 0 &&
+    board.controlsForgeCore(player.id) &&
+    player.hand.length >= GAME_CONFIG.UPGRADE_MIN_HAND &&
+    player.hand.length <= 5
+  ) {
     // Don't sacrifice an Elite card to forge
     const hasEliteInHand = player.hand.some((c) => c.tier === 'elite');
     if (!hasEliteInHand) {
@@ -247,10 +252,10 @@ export function aiPlanAction(game, player) {
             ? ['attack_booster', 'neural_overclock', 'trade_optimizer', 'rapid_uplink', 'shield_accelerator', 'aegis_capacitor']
             : ['rapid_uplink', 'trade_optimizer', 'attack_booster', 'shield_accelerator', 'neural_overclock', 'aegis_capacitor'];
 
-      const pick = preferredOrder.find((k) => canForgeUpgrade(player, k).ok);
+      const pick = preferredOrder.find((k) => canForgeUpgrade(board, player, k).ok);
       if (pick) {
-        const handEfficiency = (5 - player.hand.length) * 10; // Forging with 2 cards = huge value!
-        const earlyGameBonus = game.turnNumber < 16 ? 18 : 0;
+        const handEfficiency = (6 - player.hand.length) * 9;
+        const earlyGameBonus = game.turnNumber < 18 ? 16 : 0;
         candidates.push({
           type: 'upgrade',
           upgradeKey: pick,
@@ -352,9 +357,8 @@ function collectStrategicAnchors(board, player, enemy, myVic, oppVic) {
     add(freeSet, tp.r, tp.c);
     add(frontierSet, tp.r, tp.c);
   }
-  for (const bk of board.bunkers) {
-    add(freeSet, bk.r, bk.c);
-    add(frontierSet, bk.r, bk.c);
+  for (const fc of board.forgeCoreCells) {
+    add(frontierSet, fc.r, fc.c);
   }
 
   // Add uncompleted home rows for Condition 1 push
@@ -423,8 +427,8 @@ function scoreFlipMove(board, player, enemy, card, cells, myVic, oppVic, w) {
       tileVal += w.relayBonus;
     } else if (board.getLandmark(r, c) === LANDMARK.TRADING_POST && !board.controlsTradingPost(player.id)) {
       tileVal += w.tradingPostBonus;
-    } else if (board.getLandmark(r, c) === LANDMARK.BUNKER) {
-      tileVal += 9;
+    } else if (board.getLandmark(r, c) === LANDMARK.FORGE_CORE && !board.controlsForgeCore(player.id)) {
+      tileVal += 20 * w.upgradeDesire;
     }
 
     score += tileVal;

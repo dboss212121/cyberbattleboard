@@ -48,7 +48,18 @@ export function validateFlipPlacement(board, player, card, row, col, rotation = 
   }
 
   if (card.placement === PLACEMENT.FREE) {
-    return { valid: cells.length > 0, cells };
+    // Contested Center Forge Core is immune to Free-Placement drops — must be captured with Adjacent cards!
+    const allowedCells = cells.filter(
+      ({ r, c }) => board.getLandmark(r, c) !== LANDMARK.FORGE_CORE
+    );
+    if (allowedCells.length === 0) {
+      return {
+        valid: false,
+        reason: 'Center Forge Core is immune to Free-Placement cards — capture with an Adjacent card!',
+        cells: [],
+      };
+    }
+    return { valid: true, cells: allowedCells };
   }
 
   // ADJACENT placement: at least one tile of the pattern must be within `reach` of friendly turf
@@ -172,6 +183,9 @@ export function resolveFlipOnBoard(
   const applyCellList = (cells, collector) => {
     for (const { r, c } of cells) {
       if (!board.inBounds(r, c)) continue;
+      if (card.placement === PLACEMENT.FREE && board.getLandmark(r, c) === LANDMARK.FORGE_CORE) {
+        continue;
+      }
       const idx = board.idx(r, c);
       const prevOwner = board.owner[idx];
 

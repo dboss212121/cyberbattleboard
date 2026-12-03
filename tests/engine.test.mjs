@@ -34,33 +34,38 @@ test('50x50 board initializes with full backlines, landmarks, and symmetrical op
   }
 
   assert.equal(game.board.relayNodes.length, 6);
-  assert.equal(game.board.bunkers.length, 2);
+  assert.equal(game.board.forgeCoreCells.length, 4); // single 2x2 contested Center Forge Core
   assert.equal(game.board.tradingPostCells.length, 16); // four 2x2 pads
   assert.equal(game.players[PLAYER.P1].hand.length, 5);
   assert.equal(game.players[PLAYER.P2].hand.length, 5);
-  assert.ok(game.players[PLAYER.P1].hasPistol());
-  assert.ok(game.players[PLAYER.P2].hasPistol());
 });
 
-test('Placement rules enforce ADJACENT vs FREE vs ENEMY_ONLY and Neural Overclock reach', () => {
+test('Placement rules enforce ADJACENT vs FREE vs ENEMY_ONLY, Pistol 2-tile Adjacent, and Neural Overclock reach', () => {
   const game = new CyberBattleGame({ presetId: 'classic', humanSide: PLAYER.P2, rng: createSeededRng(2) });
   const p2 = game.players[PLAYER.P2];
 
+  const pistol = createCardInstance('pistol'); // ADJACENT rotatable 2-tile domino
   const shotgun = createCardInstance('shotgun'); // ADJACENT 3x3
   const grenade = createCardInstance('grenade'); // FREE 3x3
   const spy = createCardInstance('spy'); // ENEMY_ONLY
+
+  // Pistol far from P2 backline should be invalid; adjacent to row 49 should be valid with 2 cells
+  assert.equal(validateFlipPlacement(game.board, p2, pistol, 25, 25, 0).valid, false);
+  const pistolNear = validateFlipPlacement(game.board, p2, pistol, 48, 25, 0);
+  assert.equal(pistolNear.valid, true);
+  assert.equal(pistolNear.cells.length, 2);
 
   // Shotgun far from row 49 (P2 backline) should be invalid
   const farCheck = validateFlipPlacement(game.board, p2, shotgun, 25, 25, 0);
   assert.equal(farCheck.valid, false);
 
-  // Shotgun at row 48 touches row 49 -> valid
+  // Shotgun at row 47 touches row 49 -> valid
   const nearCheck = validateFlipPlacement(game.board, p2, shotgun, 47, 25, 0);
   assert.equal(nearCheck.valid, true);
   assert.equal(nearCheck.cells.length, 9);
 
-  // Grenade anywhere -> valid
-  assert.equal(validateFlipPlacement(game.board, p2, grenade, 25, 25, 0).valid, true);
+  // Grenade anywhere (off Forge Core) -> valid
+  assert.equal(validateFlipPlacement(game.board, p2, grenade, 20, 20, 0).valid, true);
 
   // Spy on neutral -> invalid; Spy on P1 row 0 -> valid
   assert.equal(validateFlipPlacement(game.board, p2, spy, 25, 25, 0).valid, false);
@@ -79,11 +84,11 @@ test('Relay Node capture unleashes a 25-tile diamond cascade on 50x50', () => {
   const game = new CyberBattleGame({ presetId: 'classic', humanSide: PLAYER.P2, rng: createSeededRng(3) });
   game.beginTurn();
   const p2 = game.players[PLAYER.P2];
-  const pistol = createCardInstance('pistol');
-  p2.hand.push(pistol);
+  const drone = createCardInstance('drone');
+  p2.hand.push(drone);
 
   const relay = game.board.relayNodes[4]; // Row ~40
-  const res = game.playFlipCard(pistol.uid, relay.r, relay.c, 0);
+  const res = game.playFlipCard(drone.uid, relay.r, relay.c, 0);
   assert.equal(res.ok, true);
   const flipEv = res.events.find((e) => e.type === 'flip_resolved');
   assert.equal(flipEv.triggeredRelays.length, 1);
@@ -199,12 +204,42 @@ test('Shield Accelerator allows buying a Shield without losing turn action', () 
   assert.equal(p2.shields.length, 1);
 });
 
-test('Upgrade Forge requires Pistol + discards full hand + installs permanent module', () => {
+test('Upgrade Forge requires Center Forge Core (immune to FREE drops) + >=3 cards + discards full hand', () => {
   const game = new CyberBattleGame({ presetId: 'classic', humanSide: PLAYER.P2, rng: createSeededRng(22) });
   const p2 = game.players[PLAYER.P2];
   game.beginTurn();
 
-  assert.ok(p2.hasPistol());
+  // Blocked without Center Forge Core control
+  const blocked = game.purchaseUpgrade('rapid_uplink');
+  assert.equal(blocked.ok, false);
+
+  // Free-placement Drone directly on Center Forge Core must be rejected
+  const core = game.board.forgeCoreCells[0];
+  const drone = createCardInstance('drone');
+  const freeCheck = validateFlipPlacement(game.board, p2, drone, core.r, core.c, 0);
+  assert.equal(freeCheck.valid, false);
+
+  // Free-placement Grenade overlapping Forge Core must NOT flip any Forge Core tiles
+  const grenade = createCardInstance('grenade');
+  p2.hand.push(grenade);
+  const gRes = game.playFlipCard(grenade.uid, core.r - 1, core.c - 1, 0);
+  assert.equal(gRes.ok, true);
+  assert.equal(game.board.controlsForgeCore(PLAYER.P2), false, 'Free Grenade cannot capture Forge Core tiles');
+
+  // Switch back to P2 and bridge an adjacent tile next to the Forge Core, then capture with Adjacent Pistol
+  game.activePlayerId = PLAYER.P2;
+  game.phase = PHASE.ACTION;
+  game.board.setOwner(core.r + 2, core.c, PLAYER.P2); // adjacent below the 2x2 core
+  const pistol = createCardInstance('pistol');
+  p2.hand.push(pistol);
+  const pRes = game.playFlipCard(pistol.uid, core.r + 1, core.c, 1); // vertical domino touching core.r+2
+  assert.equal(pRes.ok, true);
+  assert.equal(game.board.controlsForgeCore(PLAYER.P2), true, 'Adjacent Pistol captures Center Forge Core');
+
+  // Now P2 controls the Forge Core; with >=3 cards in hand (no Pistol needed), forging succeeds!
+  game.activePlayerId = PLAYER.P2;
+  game.phase = PHASE.ACTION;
+  while (p2.hand.length < 3) p2.hand.push(createCardInstance('trident'));
   const res = game.purchaseUpgrade('rapid_uplink');
   assert.equal(res.ok, true);
   assert.equal(p2.hasUpgrade('rapid_uplink'), true);
@@ -331,7 +366,7 @@ test('Authoritative P2P exportSnapshot / importSnapshot preserves complete board
   const p2 = host.players[PLAYER.P2];
   const grenade = createCardInstance('grenade');
   p2.hand.push(grenade);
-  host.playFlipCard(grenade.uid, 24, 24, 0);
+  host.playFlipCard(grenade.uid, 20, 20, 0);
 
   const snap = JSON.parse(JSON.stringify(host.exportSnapshot()));
   const guest = new CyberBattleGame({ presetId: 'classic', mode: 'p2p', humanSide: PLAYER.P1, rng: createSeededRng(1) });
@@ -339,7 +374,7 @@ test('Authoritative P2P exportSnapshot / importSnapshot preserves complete board
 
   assert.equal(guest.turnNumber, host.turnNumber);
   assert.equal(guest.activePlayerId, host.activePlayerId);
-  assert.equal(guest.board.getOwner(24, 24), PLAYER.P2);
+  assert.equal(guest.board.getOwner(20, 20), PLAYER.P2);
   assert.equal(guest.players[PLAYER.P2].hand.length, host.players[PLAYER.P2].hand.length);
   assert.equal(guest.markets.tradingPostOffers[0].uid, host.markets.tradingPostOffers[0].uid);
 });

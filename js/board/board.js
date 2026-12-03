@@ -126,19 +126,17 @@ export class Board {
       }
     }
 
-    // Symmetrical Midline Firewall Bunkers (2 anchors on rows 25 & 26)
+    // Single Contested 2x2 Center Forge Core right in the Midline (immune to Free-Placement drops!)
     const cMidLeft = Math.floor(n / 2) - 1;
-    const cMidRight = Math.floor(n / 2);
-    const bunkerCoords = [
-      [midA, cMidLeft],
-      [midB, cMidRight],
-    ];
-
-    for (const [r, c] of bunkerCoords) {
-      if (this.inBounds(r, c)) {
-        this.landmark[this.idx(r, c)] = LANDMARK.BUNKER;
-        this.fortified[this.idx(r, c)] = 1;
-        this.bunkers.push({ r, c });
+    this.forgeCoreCells = [];
+    for (let dr = 0; dr < 2; dr++) {
+      for (let dc = 0; dc < 2; dc++) {
+        const r = midA + dr;
+        const c = cMidLeft + dc;
+        if (this.inBounds(r, c)) {
+          this.landmark[this.idx(r, c)] = LANDMARK.FORGE_CORE;
+          this.forgeCoreCells.push({ r, c });
+        }
       }
     }
   }
@@ -164,6 +162,13 @@ export class Board {
   }
 
   /**
+   * Checks whether `playerId` owns at least one tile of the Contested Center Forge Core.
+   */
+  controlsForgeCore(playerId) {
+    return this.forgeCoreCells.some(({ r, c }) => this.getOwner(r, c) === playerId);
+  }
+
+  /**
    * Checks if a relay at (r,c) is off cooldown and ready to cascade.
    */
   isRelayReady(r, c) {
@@ -186,22 +191,9 @@ export class Board {
   }
 
   /**
-   * Re-applies fortification around owned bunkers.
+   * No-op preserved for backward compatibility with older snapshots.
    */
-  refreshBunkerFortifications() {
-    for (const { r, c } of this.bunkers) {
-      const owner = this.getOwner(r, c);
-      if (owner !== PLAYER.NONE) {
-        this.fortified[this.idx(r, c)] = 1;
-        // Fortify immediate left & right midline tiles if owned by same player
-        for (const dc of [-1, 1]) {
-          if (this.inBounds(r, c + dc) && this.getOwner(r, c + dc) === owner) {
-            this.fortified[this.idx(r, c + dc)] = 1;
-          }
-        }
-      }
-    }
-  }
+  refreshBunkerFortifications() {}
 
   /**
    * Counts total tiles owned by P1, P2, and Neutral.

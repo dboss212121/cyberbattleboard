@@ -1042,16 +1042,31 @@ export class TacticalBoardRenderer {
       ctx.restore();
     }
 
-    // 3. Midline Firewall Bunkers
-    for (const bk of board.bunkers) {
-      const vr = this._toVisualRow(bk.r);
-      const cx = bx + (bk.c + 0.5) * cell;
-      const cy = by + (vr + 0.5) * cell;
-      const rad = Math.max(3.5, cell * 0.52);
+    // 3. Contested 2x2 Center Forge Core (Midline Reactor — immune to Free-Placement drops!)
+    if (board.forgeCoreCells?.length >= 4) {
+      const anchor = board.forgeCoreCells[0];
+      const vr0 = this._toVisualRow(anchor.r);
+      const vr1 = this._toVisualRow(anchor.r + 1);
+      const topVr = Math.min(vr0, vr1);
+      const x = bx + anchor.c * cell;
+      const y = by + topVr * cell;
+      const w = cell * 2;
+      const cx = x + w / 2;
+      const cy = y + w / 2;
+      const rad = Math.max(5.5, cell * 0.85);
 
       ctx.save();
-      ctx.strokeStyle = '#fff0a6';
-      ctx.fillStyle = 'rgba(12, 30, 42, 0.85)';
+      ctx.shadowColor = '#f472ff';
+      ctx.shadowBlur = 14;
+      ctx.fillStyle = `rgba(218, 96, 255, ${0.18 + pulse * 0.14})`;
+      ctx.fillRect(x, y, w, w);
+      ctx.strokeStyle = `rgba(244, 162, 255, ${0.78 + pulse * 0.22})`;
+      ctx.lineWidth = Math.max(1.5, cell * 0.16);
+      ctx.strokeRect(x + 0.8, y + 0.8, w - 1.6, w - 1.6);
+
+      // Center hexagonal forge reactor emblem
+      ctx.fillStyle = 'rgba(14, 12, 32, 0.88)';
+      ctx.strokeStyle = '#ffe58f';
       ctx.lineWidth = 1.5;
       ctx.beginPath();
       for (let i = 0; i < 6; i++) {
@@ -1064,6 +1079,12 @@ export class TacticalBoardRenderer {
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
+
+      // Inner lightning bolt spark dot
+      ctx.fillStyle = '#ffe58f';
+      ctx.beginPath();
+      ctx.arc(cx, cy, Math.max(2, rad * 0.34), 0, Math.PI * 2);
+      ctx.fill();
       ctx.restore();
     }
 
@@ -1293,10 +1314,10 @@ export class TacticalBoardRenderer {
           ctx.beginPath();
           ctx.arc(x + lCell / 2, y + lCell / 2, lCell * 0.28, 0, Math.PI * 2);
           ctx.fill();
-        } else if (lm === LANDMARK.BUNKER) {
-          ctx.strokeStyle = '#fff0a6';
-          ctx.lineWidth = 1.6;
-          ctx.strokeRect(x + 2.5, y + 2.5, lCell - 5, lCell - 5);
+        } else if (lm === LANDMARK.FORGE_CORE) {
+          ctx.strokeStyle = '#f4a2ff';
+          ctx.lineWidth = 1.8;
+          ctx.strokeRect(x + 2, y + 2, lCell - 4, lCell - 4);
         }
 
         // Pattern ghost overlay inside lens

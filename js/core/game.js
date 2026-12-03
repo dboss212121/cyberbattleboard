@@ -535,7 +535,7 @@ export class CyberBattleGame {
       return { ok: false, error: 'Cannot forge upgrades right now.' };
     }
     const player = this.getActivePlayer();
-    const res = forgeUpgrade(player, upgradeKey, this.rng);
+    const res = forgeUpgrade(this.board, player, upgradeKey, this.rng);
     if (!res.ok) return res;
 
     const events = [

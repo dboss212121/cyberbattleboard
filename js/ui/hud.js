@@ -311,15 +311,16 @@ export class HudController {
       : `${me.shields.length}/${GAME_CONFIG.MAX_SHIELDS}`;
     this.el.tabShields.classList.toggle('is-ready', freeShieldReady && me.hand.length >= 2 && isMine);
 
+    const hasForgeCore = game.board.controlsForgeCore(me.id);
     const canAnyUpgrade =
-      getAvailableUpgrades(me).length > 0 && me.hasPistol() && me.hand.length >= GAME_CONFIG.UPGRADE_MIN_HAND;
-    this.el.badgeUpgradeReady.textContent = canAnyUpgrade ? 'READY' : 'KEY';
+      getAvailableUpgrades(me).length > 0 && hasForgeCore && me.hand.length >= GAME_CONFIG.UPGRADE_MIN_HAND;
+    this.el.badgeUpgradeReady.textContent = canAnyUpgrade ? 'READY' : hasForgeCore ? '3+H' : 'CORE';
     this.el.tabUpgrades.classList.toggle('is-ready', canAnyUpgrade && isMine);
 
     // Installed Upgrades Row
     this.el.installedUpgradesRow.innerHTML = '';
     if (me.upgrades.size === 0) {
-      this.el.installedUpgradesRow.innerHTML = '<span class="empty-hint">Hold a Pistol to forge Upgrades</span>';
+      this.el.installedUpgradesRow.innerHTML = '<span class="empty-hint">Capture Center Forge Core to unlock Upgrades</span>';
     } else {
       for (const key of me.upgrades) {
         const up = UPGRADE_CARDS[key];
@@ -567,7 +568,7 @@ export class HudController {
       const modWrap = document.createElement('div');
       modWrap.className = 'installed-upgrades-row';
       if (me.upgrades.size === 0) {
-        modWrap.innerHTML = '<span class="empty-hint">No permanent upgrades forged yet (Hold a Pistol!)</span>';
+        modWrap.innerHTML = '<span class="empty-hint">No permanent upgrades forged yet (Capture Center Forge Core!)</span>';
       } else {
         for (const key of me.upgrades) {
           const up = UPGRADE_CARDS[key];
@@ -664,20 +665,21 @@ export class HudController {
       }
     } else if (tab === 'upgrades') {
       this.el.marketWinTitle.textContent = 'UPGRADE FORGE';
-      this.el.marketWinSub.textContent = 'Requires 1 Pistol + discards entire hand (+1 reboot draw)';
+      this.el.marketWinSub.textContent = `Requires Center Forge Core + ≥${GAME_CONFIG.UPGRADE_MIN_HAND} cards (discards full hand, +1 draw)`;
 
+      const hasCore = game.board.controlsForgeCore(me.id);
       const status = document.createElement('div');
       status.className = 'market-discount-pill';
-      status.textContent = me.hasPistol()
+      status.textContent = hasCore
         ? me.hand.length >= GAME_CONFIG.UPGRADE_MIN_HAND
-          ? `🔑 Pistol Ready! Forging discards ${me.hand.length} cards & installs permanently.`
-          : `🔑 Pistol held — need at least 2 total cards in hand to forge.`
-        : '🔒 Hold at least 1 Pistol card in hand to unlock Forge.';
+          ? `⚡ Center Forge Core Linked! Forging discards ${me.hand.length} cards & installs permanently.`
+          : `⚡ Forge Core Linked — need at least ${GAME_CONFIG.UPGRADE_MIN_HAND} cards in hand to forge.`
+        : '🔒 Capture any tile of the 2×2 Center Forge Core (Adjacent cards only!) to unlock.';
       body.appendChild(status);
 
       for (const up of Object.values(UPGRADE_CARDS)) {
         const owned = me.hasUpgrade(up.key);
-        const check = canForgeUpgrade(me, up.key);
+        const check = canForgeUpgrade(game.board, me, up.key);
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.className = 'market-offer-item';
@@ -766,8 +768,8 @@ export class HudController {
           ? board.isRelayReady(tile.r, tile.c)
             ? ' • ◈ RELAY READY'
             : ' • ◈ RELAY RECHARGING'
-          : lm === LANDMARK.BUNKER
-            ? ' • ⛨ BUNKER'
+          : lm === LANDMARK.FORGE_CORE
+            ? ' • ⚡ CENTER FORGE CORE'
             : '';
 
     this.el.scannerCoords.textContent = `R${String(tile.r + 1).padStart(2, '0')} : C${String(
@@ -825,13 +827,14 @@ export class HudController {
         ? `High-priority beacon! Capturing this tile triggers an instant ${board.size >= 40 ? 25 : 13}-tile diamond Signal Cascade in your color.`
         : `This Relay recently fired and is recharging (${cd} turn${cd > 1 ? 's' : ''} remaining).`;
       accent = 'teal';
-    } else if (lm === LANDMARK.BUNKER) {
-      const fortified = board.isFortified(r, c);
-      title = '⛨ MIDLINE FIREWALL BUNKER';
-      badge = fortified ? 'ARMORED' : 'BREACHED';
+    } else if (lm === LANDMARK.FORGE_CORE) {
+      const ownedByMe = owner === me.id;
+      const ownedByOpp = owner === opp.id;
+      title = '⚡ CENTER FORGE CORE';
+      badge = ownedByMe ? 'LINKED • FORGE UNLOCKED' : ownedByOpp ? 'ENEMY HELD' : 'CONTESTED • ADJ ONLY';
       body =
-        'Strategic Midline anchor. Fortifies itself and adjacent friendly Midline tiles to absorb 1 non-piercing enemy hit (EMP Wave, Railgun, & Orbital Ion pierce armor).';
-      accent = 'amber';
+        'Contested Midline Objective! Immune to Free-Placement drops — must be captured with an Adjacent card (or Spy if enemy-held). Hold any Forge Core tile + ≥3 cards in hand to forge a permanent Upgrade.';
+      accent = 'purple';
     } else if (activeVirus) {
       const isMine = activeVirus.owner === me.id;
       title = '☣ LIVING VIRUS SEED';

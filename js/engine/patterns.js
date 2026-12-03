@@ -24,6 +24,20 @@ export function generateBasePattern(board, card, row, col, rotation = 0, attacke
       break;
     }
 
+    case 'line2': {
+      // Rotatable 2-tile domino: 0 -> right, 1 -> down, 2 -> left, 3 -> up
+      const dirs = [
+        [0, 1],
+        [1, 0],
+        [0, -1],
+        [-1, 0],
+      ];
+      const [dr, dc] = dirs[rot];
+      pushIfInBounds(row, col);
+      pushIfInBounds(row + dr, col + dc);
+      break;
+    }
+
     case 'line3':
     case 'line5':
     case 'line7': {
@@ -183,6 +197,11 @@ export function getCardPreviewOffsets(pattern) {
   switch (pattern) {
     case 'single':
       return [[0, 0]];
+    case 'line2':
+      return [
+        [0, 0],
+        [0, 1],
+      ];
     case 'line3':
       return [
         [0, -1],

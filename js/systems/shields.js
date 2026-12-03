@@ -27,7 +27,7 @@ export function shouldTriggerShieldIntercept(board, defender, pendingAction) {
       const zone = board.getRowZone(r);
       if (zone === defHomeZone || zone === defBackZone || zone === 'midline') return true;
       const lm = board.getLandmark(r, c);
-      if (lm === LANDMARK.TRADING_POST || lm === LANDMARK.RELAY_NODE || lm === LANDMARK.BUNKER) {
+      if (lm === LANDMARK.TRADING_POST || lm === LANDMARK.RELAY_NODE || lm === LANDMARK.FORGE_CORE) {
         return true;
       }
     }
